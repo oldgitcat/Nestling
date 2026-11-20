@@ -1,0 +1,10 @@
+# Apply separately after verifying the shared Prometheus is scraping Substrate.
+# Server-side apply owns only the replica count; the upstream deployment is
+# left intact for rollback. Substrate's collector and Jaeger are not affected.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: otel-system
+spec:
+  replicas: 0

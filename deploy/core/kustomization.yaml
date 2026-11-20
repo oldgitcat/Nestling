@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Core Nestling resources. The secret is deliberately not part of this
+# Kustomization: copy examples/secret.example.yaml, fill in real values, and
+# apply it before rolling out the app.
+resources:
+  - 00-namespace.yaml
+  - 40-postgres.yaml
+  - 41-rustfs.yaml
+  - 42-configmap.yaml
+  - 45-rbac.yaml
+  - 44-app.yaml
