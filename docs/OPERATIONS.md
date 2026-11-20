@@ -80,32 +80,31 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 
 ```sh
 # Runner (im Sandbox). goose wird beim Build aus dem offiziellen Release geholt.
-docker build --build-arg GOOSE_VERSION=1.60.2 \
+docker build -f docker/runner.Dockerfile --build-arg GOOSE_VERSION=1.60.2 \
   -t localhost:5001/nestling-runner:dev runner/
 docker push localhost:5001/nestling-runner:dev
 docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-runner:dev
-# -> Digest in deploy/20-runner-template.yaml und deploy/42-configmap.yaml eintragen
+# -> Digest in deploy/substrate/20-runner-template.yaml und deploy/core/42-configmap.yaml eintragen
 
 # App (FastAPI + DBOS + kubectl-ate)
 mkdir -p /tmp/nestling-app-build/bin
 (cd substrate && CGO_ENABLED=0 go build -o /tmp/nestling-app-build/bin/kubectl-ate ./cmd/kubectl-ate)
 cp -r nestling requirements.txt /tmp/nestling-app-build/
-cp Dockerfile.app /tmp/nestling-app-build/Dockerfile
-docker build -t localhost:5001/nestling-app:dev /tmp/nestling-app-build
+docker build -f docker/app.Dockerfile -t localhost:5001/nestling-app:dev /tmp/nestling-app-build
 docker push localhost:5001/nestling-app:dev
 docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-app:dev
-# -> Digest in deploy/44-app.yaml eintragen
+# -> Digest in deploy/core/44-app.yaml eintragen
 ```
 
 App und ActorTemplate referenzieren **per Digest gepinnte** Images. Für einen
-neuen Runner-Digest einen neuen Template-Namen in `deploy/20-runner-template.yaml`
+neuen Runner-Digest einen neuen Template-Namen in `deploy/substrate/20-runner-template.yaml`
 und in `NESTLING_RUNNER_TEMPLATE` eintragen. Erst umschalten, wenn das neue
 Template einen Golden Tag hat. Das vorherige Template liegt in
-`deploy/20-runner-template.previous.yaml` und kann für einen Rückwechsel
+`deploy/substrate/20-runner-template.previous.yaml` und kann für einen Rückwechsel
 genutzt werden.
 
 ```sh
-kubectl ate create actor-template -f deploy/20-runner-template.yaml
+kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
 kubectl ate get actor-template -a nestling
 ```
 
@@ -115,14 +114,14 @@ Der ActorTemplate verlangt ein **per Digest gepinntes** Image
 ## Substrate-Ressourcen
 
 ```sh
-kubectl apply -f deploy/00-namespace.yaml -f deploy/10-substrate-pool.yaml
+kubectl apply -f deploy/core/00-namespace.yaml -f deploy/substrate/10-worker-pool.yaml
 kubectl ate create atespace nestling
-kubectl ate create actor-template -f deploy/20-runner-template.yaml
+kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
 kubectl ate get actor-template -a nestling   # GOLDEN TAG muss erscheinen
 ```
 
 Die Egress-Policy wird **pro Job-Actor** von der Anwendung gesetzt
-(`deploy/30-egress-policy.yaml` ist die Vorlage): nur der Host des
+(`deploy/substrate/30-egress-policy.yaml` ist die Vorlage): nur der Host des
 Modellendpunkts auf dessen Port, sonst nichts. Details unter
 [Modellzugriff](#modellzugriff-über-agentgateway).
 
@@ -139,10 +138,10 @@ kubectl -n nestling create secret generic nestling-secrets \
 ```
 
 Der Modellschlüssel liegt **nicht** hier, sondern in
-`agentgateway-system/openrouter-api-key` (siehe unten). `deploy/43-secret.example.yaml`
+`agentgateway-system/openrouter-api-key` (siehe unten). `deploy/examples/secret.example.yaml`
 zeigt nur die Schlüsselnamen.
 
-Nicht geheime Werte stehen in `deploy/42-configmap.yaml`;
+Nicht geheime Werte stehen in `deploy/core/42-configmap.yaml`;
 `NESTLING_MODEL_BASE_URL` ist standardmäßig
 `http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1`, und
 `NESTLING_MODEL_CREDENTIAL_URI` bleibt leer.
@@ -235,7 +234,7 @@ Prometheus in `otel-system` deklarativ auf null Replikas setzen:
 
 ```sh
 kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
-  -f deploy/observability/disable-substrate-prometheus.yaml
+  -f deploy/observability/substrate/disable-prometheus.yaml
 ```
 
 Das ändert nur die Replikazahl. Collector und Jaeger laufen weiter. Der alte
@@ -278,7 +277,7 @@ Upstream-Checkout):
 
 ```sh
 kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
-  -k deploy/observability/substrate-collector
+  -k deploy/observability/substrate/collector
 kubectl -n otel-system rollout status deployment/opentelemetry-collector
 kubectl ate get actor -a nestling --trace
 ```
@@ -345,7 +344,7 @@ sind die Pod-Logs über `{k8s_namespace_name="nestling"}` bzw.
 `{k8s_namespace_name="agentgateway-system"}` erreichbar. Der Write-Pfad der
 MicroVM bleibt unverändert: Sie spricht nur den Runner und agentgateway an.
 
-`NESTLING_LOKI_URL` steht bereits in `deploy/42-configmap.yaml`. Leer lassen
+`NESTLING_LOKI_URL` steht bereits in `deploy/core/42-configmap.yaml`. Leer lassen
 deaktiviert den Relay. Nach dem Rollout der App:
 
 - Dashboard **Nestling Logs** öffnen, Job-ID eintragen (oder `.*` für alle).
@@ -373,12 +372,7 @@ Reihenfolge: Daten zuerst, dann die App (sie prüft Postgres und RustFS beim
 Start; bei Fehlschlag startet Kubernetes den Pod neu).
 
 ```sh
-kubectl apply -f deploy/40-postgres.yaml
-kubectl apply -f deploy/41-rustfs.yaml
-kubectl apply -f deploy/42-configmap.yaml
-kubectl apply -f <secret>                     # siehe oben
-kubectl apply -f deploy/45-rbac.yaml
-kubectl apply -f deploy/44-app.yaml
+kubectl apply -k deploy/core
 kubectl -n nestling rollout status deploy/nestling-app
 ```
 
@@ -502,6 +496,8 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 ## Tests
 
 ```sh
+.venv/bin/pip install -r requirements-dev.txt
+
 # Unit + Workflow-Tests brauchen ein Postgres
 docker run -d --rm --name nestling-test-pg \
   -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
@@ -511,17 +507,18 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **36 passed**. Abgedeckt: Validierung, Limits,
+Ergebnis (letzter Lauf): **38 passed**. Abgedeckt: Validierung, Limits,
 Zustandsübergänge, End-to-End mit Fake-Adapter, Modellfehler ohne
 Retry, Timeout, Abbruch in der Queue, Idempotenz beim erneuten Einreihen,
 UI-Escaping, die Egress-Regel-Erzeugung für `http` (agentgateway) und
 `https` (Credential-Injection), die Cleanup-Abfrage (nur terminale Jobs),
+Deployment-Konsistenz (Runner-Image/Template),
 sichere `Content-Disposition`-Header, Output-Dateinamen mit Leerzeichen,
 `stream-json`-Parsing und die Loki-Label-/Batch-Erzeugung.
 
-Der Fake-Adapter (`nestling/substrate.py::FakeSubstrate`) startet den echten
-Runner lokal, aber ohne Kubernetes/MicroVM; goose wird dabei durch
-`tests/fake_goose.py` ersetzt. Beides ist klar als Test-Double gekennzeichnet;
+Der Fake-Adapter (`tests/support/fake_substrate.py::FakeSubstrate`) startet den
+echten Runner lokal, aber ohne Kubernetes/MicroVM; goose wird dabei durch
+`tests/support/fake_goose.py` ersetzt. Beides ist klar als Test-Double gekennzeichnet;
 der echte goose-Lauf wurde separat im Cluster geprüft.
 
 ## Abnahmekriterien (docs/SPEC.md §18)

@@ -23,7 +23,7 @@ os.environ.setdefault("NESTLING_S3_SECRET_KEY", "test")
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER_DIR = ROOT / "runner"
-FAKE_GOOSE = Path(__file__).resolve().parent / "fake_goose.py"
+FAKE_GOOSE = Path(__file__).resolve().parent / "support" / "fake_goose.py"
 
 requires_pg = pytest.mark.skipif(not PG_URL, reason="NESTLING_TEST_POSTGRES_URL not set")
 
@@ -62,28 +62,6 @@ def config():
     )
 
 
-class InMemoryObjects:
-    def __init__(self) -> None:
-        self.data: dict[str, bytes] = {}
-
-    def ensure_bucket(self) -> None:
-        return None
-
-    def put_bytes(self, key: str, data: bytes, media_type: str = "application/octet-stream") -> None:
-        self.data[key] = data
-
-    def get_bytes(self, key: str) -> bytes:
-        return self.data[key]
-
-    def delete_bytes(self, key: str) -> None:
-        self.data.pop(key, None)
-
-    def iter_bytes(self, key: str, chunk_size: int = 65536):
-        data = self.data[key]
-        for i in range(0, len(data), chunk_size):
-            yield data[i : i + chunk_size]
-
-
 @pytest.fixture()
 def fake_goose(monkeypatch):
     # Run the fake through the interpreter: NESTLING_GOOSE_BIN is a command.
@@ -96,7 +74,8 @@ def services(config, fake_goose, tmp_path):
     from nestling import db as jobs
     from nestling.app import Services
     from nestling.loki import LokiPusher
-    from nestling.substrate import FakeSubstrate
+    from tests.support.fake_substrate import FakeSubstrate
+    from tests.support.objects import InMemoryObjects
 
     store = jobs.Store(config.postgres_url)
     store.init_schema()

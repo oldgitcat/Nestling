@@ -1,9 +1,9 @@
 """End-to-end API tests with a clearly marked fake Substrate adapter and a
-fake goose process (tests/fake_goose.py)."""
+fake goose process (tests/support/fake_goose.py)."""
 
 import time
 
-from conftest import requires_pg
+from tests.conftest import requires_pg
 
 from nestling import db as jobs
 

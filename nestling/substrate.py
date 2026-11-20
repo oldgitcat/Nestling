@@ -15,7 +15,6 @@ import os
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -24,6 +23,8 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
+
+from .process import free_port, terminate
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 RUNNER_PORT = 8080
@@ -201,12 +202,12 @@ class KubectlAteAdapter:
             except OSError:
                 time.sleep(0.3)
         else:
-            _terminate(proc)
+            terminate(proc)
             self._release_port(port)
             raise RuntimeError("runner proxy did not become ready")
 
         def close() -> None:
-            _terminate(proc)
+            terminate(proc)
             self._release_port(port)
 
         return RunnerEndpoint(base_url=f"http://127.0.0.1:{port}", _close=close)
@@ -214,7 +215,7 @@ class KubectlAteAdapter:
     def _allocate_port(self) -> int:
         with self._port_lock:
             while True:
-                port = _free_port()
+                port = free_port()
                 if port not in self._reserved_ports:
                     self._reserved_ports.add(port)
                     return port
@@ -248,124 +249,3 @@ class KubectlAteAdapter:
 
     def close(self) -> None:
         shutil.rmtree(self._tmpdir, ignore_errors=True)
-
-
-class FakeSubstrate:
-    """Clearly marked test double: runs the real runner script locally.
-
-    No Kubernetes, no microVM. Used by the automated tests only.
-    """
-
-    def __init__(self, runner_script: Path, agent_script: Path) -> None:
-        self.runner_script = runner_script
-        self.agent_script = agent_script
-        self._procs: dict[str, tuple[subprocess.Popen, int]] = {}
-        self.created: list[str] = []
-        self._lock = threading.RLock()
-
-    def _port(self, actor: str) -> int:
-        return self._procs[actor][1]
-
-    def create_actor(self, actor: str) -> None:
-        with self._lock:
-            self._create_actor_locked(actor)
-
-    def _create_actor_locked(self, actor: str) -> None:
-        if actor in self._procs:
-            return
-        self.created.append(actor)
-        port = _free_port(20000, 30000)
-        workspace = tempfile.mkdtemp(prefix=f"nestling-{actor}-")
-        env = dict(os.environ)
-        env.update(
-            {
-                "NESTLING_PORT": str(port),
-                "NESTLING_AGENT": str(self.agent_script),
-                "NESTLING_WORKSPACE": workspace,
-            }
-        )
-        log_path = os.path.join(workspace, "runner.log")
-        log = open(log_path, "wb")
-        proc = subprocess.Popen(
-            [sys.executable, str(self.runner_script)],
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        log.close()
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"fake runner exited before it was ready: {_tail(log_path)}")
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=1):
-                    break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            _terminate(proc)
-            raise RuntimeError("fake runner did not become ready")
-        self._procs[actor] = (proc, port)
-
-    def apply_egress_policy(self, actor: str) -> None:
-        return None
-
-    def open_proxy(self, actor: str) -> RunnerEndpoint:
-        port = self._port(actor)
-        return RunnerEndpoint(base_url=f"http://127.0.0.1:{port}", _close=lambda: None)
-
-    def delete_actor(self, actor: str) -> None:
-        with self._lock:
-            self._delete_actor_locked(actor)
-
-    def _delete_actor_locked(self, actor: str) -> None:
-        entry = self._procs.pop(actor, None)
-        if entry:
-            _terminate(entry[0])
-
-    def list_actors(self) -> list[str]:
-        return list(self._procs)
-
-    def close(self) -> None:
-        for actor in list(self._procs):
-            self.delete_actor(actor)
-
-
-def _tail(path: str, limit: int = 1000) -> str:
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()[-limit:].strip()
-    except OSError:
-        return ""
-
-
-def _terminate(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        os.killpg(os.getpgid(proc.pid), 15)
-    except (ProcessLookupError, PermissionError):
-        return
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(os.getpgid(proc.pid), 9)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
-def _free_port(low: int = 0, high: int = 0) -> int:
-    if low == 0:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return s.getsockname()[1]
-    for port in range(low, high):
-        with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
-    raise RuntimeError("no free port in range")

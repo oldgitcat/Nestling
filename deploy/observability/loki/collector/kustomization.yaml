@@ -3,7 +3,7 @@ kind: Kustomization
 
 namespace: otel-system
 resources:
-  - ../../substrate-collector
+  - ../../substrate/collector
 configMapGenerator:
   - name: nestling-collector-config
     behavior: merge

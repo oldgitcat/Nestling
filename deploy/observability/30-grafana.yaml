@@ -130,7 +130,7 @@ spec:
         # Created by the configMapGenerator in kustomization.yaml.
         - name: dashboards
           configMap:
-            name: agentgateway-dashboard
+            name: grafana-dashboards
         - name: data
           emptyDir: {}
 ---

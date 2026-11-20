@@ -9,22 +9,22 @@ kind: Kustomization
 #
 # The shared Prometheus scrapes agentgateway and Substrate; Substrate's
 # collector and Jaeger stay in otel-system. Apply the separate
-# disable-substrate-prometheus.yaml only after checking the shared targets.
+# substrate/disable-prometheus.yaml only after checking the shared targets.
 resources:
   - 10-prometheus.yaml
   - 20-tempo.yaml
   - 30-grafana.yaml
 
 configMapGenerator:
-  # Keep the existing ConfigMap name so dashboards can update without a
-  # Grafana restart. All files are mounted into its provisioning directory.
-  - name: agentgateway-dashboard
+  # Stable name: Grafana mounts this ConfigMap and rescans the directory, so
+  # dashboard edits do not require a Grafana restart.
+  - name: grafana-dashboards
     namespace: telemetry
     files:
-      - agentgateway-dashboard.json
-      - substrate-dashboard.json
-      - nestling-dashboard.json
-      - nestling-logs-dashboard.json
+      - dashboards/agentgateway.json
+      - dashboards/substrate.json
+      - dashboards/nestling-jobs.json
+      - dashboards/nestling-logs.json
     options:
       labels:
         grafana_dashboard: "1"

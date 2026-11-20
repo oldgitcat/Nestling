@@ -166,7 +166,7 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 
 Die vollständige Liste inklusive Datei- und Ausgabelimits steht in
 [`nestling/config.py`](nestling/config.py) und
-[`deploy/42-configmap.yaml`](deploy/42-configmap.yaml). Secrets gehören nicht
+[`deploy/core/42-configmap.yaml`](deploy/core/42-configmap.yaml). Secrets gehören nicht
 in die ConfigMap.
 
 ## Observability
@@ -214,6 +214,8 @@ einen bereits abgesicherten internen Zugang.
 Die Tests brauchen ein PostgreSQL. Ein vorhandenes Image reicht:
 
 ```sh
+.venv/bin/pip install -r requirements-dev.txt
+
 docker run -d --rm --name nestling-test-pg \
   -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling \
   -e POSTGRES_DB=nestling -p 55432:5432 postgres:17-alpine
@@ -222,19 +224,20 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **36 passed**. Abgedeckt sind unter anderem Validierung,
+Aktueller Stand: **38 passed**. Abgedeckt sind unter anderem Validierung,
 Zustandsübergänge, End-to-End mit Fake-Substrate und Fake-Goose, Timeout,
-Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing, Loki-Batching und die
-UI.
+Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing, Loki-Batching,
+Deployment-Konsistenz und die UI.
 
 ## Repository
 
 ```text
+docker/       app.Dockerfile und runner.Dockerfile
 nestling/     FastAPI, DBOS-Workflow, Adapter, Persistenz, Telemetrie
 runner/       HTTP-Runner und goose-Adapter (läuft in der MicroVM)
-deploy/       Kubernetes-Manifeste, agentgateway, Observability, Loki
+deploy/       core/, substrate/, agentgateway/, observability/, examples/
 docs/         Betriebsanleitung und archivierte Spezifikation
-tests/        Unit-, API- und Telemetrie-Tests
+tests/        Unit-, API-, Deployment- und Telemetrie-Tests; support/ für Doubles
 substrate/    Lokaler Substrate-Checkout (gitignored)
 ```
 
@@ -262,6 +265,8 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 
 - [Betriebsanleitung](docs/OPERATIONS.md) – Build, Deployment, Secrets,
   Tracing, Logs, Fehlerdiagnose.
+- [Deployment-Übersicht](deploy/README.md) – Reihenfolge und was mit
+  `kubectl apply` vs. `kubectl ate` angewendet wird.
 - [Ursprüngliche MVP-Spezifikation](docs/SPEC.md) – archivierte Anforderung.
 - [Loki-Deployment](deploy/observability/loki/README.md) – Retention,
   Collector und lokale Hinweise.
