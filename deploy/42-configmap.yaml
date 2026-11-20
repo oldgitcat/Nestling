@@ -1,0 +1,50 @@
+# Non-secret Nestling configuration. Secrets live in `nestling-secrets`
+# (see 43-secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nestling-config
+  namespace: nestling
+data:
+  # Storage
+  NESTLING_S3_ENDPOINT: "http://rustfs:9000"
+  NESTLING_S3_BUCKET: "nestling"
+  NESTLING_S3_REGION: "us-east-1"
+
+  # Substrate
+  NESTLING_ATESPACE: "nestling"
+  NESTLING_RUNNER_TEMPLATE: "nestling-runner-logs3"
+  NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:999c8b838988932a78943054ef0586d46230d7e74206e02b871b7246a4067a6f"
+  NESTLING_SUBSTRATE_NAMESPACE: "ate-system"
+
+  # Model endpoint (reached from the sandbox through the Substrate egress
+  # gateway, then agentgateway). agentgateway adds the provider API key, so
+  # neither the sandbox nor this application holds it.
+  NESTLING_MODEL_BASE_URL: "http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1"
+  NESTLING_MODEL_ID: "google/gemini-2.5-flash-lite"
+  # Only used for an https endpoint, where the egress gateway replaces the
+  # placeholder header with a credential from a Secret.
+  NESTLING_MODEL_CREDENTIAL_URI: ""
+
+  # Only the app exports traces. The sandbox returns telemetry over /status.
+  NESTLING_OTLP_TRACES_URL: "http://opentelemetry-collector.otel-system.svc.cluster.local:4318/v1/traces"
+
+  # Live goose transcript relay. The app pulls JSONL from the runner and pushes
+  # it to Loki; the sandbox has no route to Loki. Empty disables the relay.
+  NESTLING_LOKI_URL: "http://loki.telemetry.svc.cluster.local:3100"
+
+  # Browser-facing link for per-job logs. The app only renders the URL; the
+  # browser reaches Grafana through the port-forward documented in OPERATIONS.
+  NESTLING_GRAFANA_URL: "http://127.0.0.1:3000"
+  NESTLING_GRAFANA_LOGS_DASHBOARD: "nestling-logs"
+  NESTLING_JAEGER_URL: "http://127.0.0.1:16686"
+
+  # Limits
+  NESTLING_JOB_CONCURRENCY: "2"
+  NESTLING_JOB_TIMEOUT_SECONDS: "900"
+  NESTLING_MAX_INPUT_FILES: "10"
+  NESTLING_MAX_INPUT_FILE_BYTES: "20971520"
+  NESTLING_MAX_INPUT_TOTAL_BYTES: "52428800"
+  NESTLING_MAX_OUTPUT_FILES: "20"
+  NESTLING_MAX_OUTPUT_FILE_BYTES: "20971520"
+  NESTLING_CLEANUP_INTERVAL_SECONDS: "60"

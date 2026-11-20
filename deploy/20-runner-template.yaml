@@ -1,0 +1,37 @@
+# Current runner template. Create with:
+#   kubectl ate create actor-template -f deploy/20-runner-template.yaml
+metadata:
+  atespace: nestling
+  name: nestling-runner-logs3
+workerSelector:
+  matchLabels:
+    workload: nestling-runner
+containers:
+- name: runner
+  image: localhost:5001/nestling-runner@sha256:999c8b838988932a78943054ef0586d46230d7e74206e02b871b7246a4067a6f
+  command:
+  - python3
+  - /opt/nestling/runner.py
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 8080
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: egress-trust
+    mountPath: /run/ate/egress-trust-bundle
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: egress-trust
+  systemInfo:
+    dataSources:
+    - trustBundle:
+        names:
+        - egress-mitm.ate.dev
+        - system-roots.ate.dev
+        path: trust-bundle.pem

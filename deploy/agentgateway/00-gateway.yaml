@@ -1,0 +1,43 @@
+# agentgateway data plane in front of the model provider.
+#
+# Installed per the upstream quickstart:
+#   https://agentgateway.dev/docs/kubernetes/latest/documentation/quickstart/install/
+#
+# The Gateway is reachable only from inside the cluster (ClusterIP): the job
+# actors and the Nestling app talk to it, nothing outside does.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: internal
+  namespace: agentgateway-system
+spec:
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: agentgateway-proxy
+  namespace: agentgateway-system
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: internal
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+        # Serve the LLM paths (/v1/chat/completions, /v1/models, ...) from
+        # AgentgatewayModel resources that attach to this listener.
+        kinds:
+          - group: agentgateway.dev
+            kind: AgentgatewayModel
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute

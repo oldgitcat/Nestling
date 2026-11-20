@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Nestling — Jobs{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="10">{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Neuer Auftrag</h1>
+  <form method="post" action="/jobs" enctype="multipart/form-data">
+    <label for="instruction">Auftrag</label>
+    <textarea id="instruction" name="instruction" rows="4" required></textarea>
+    <label for="files">Dateien (optional)</label>
+    <input id="files" type="file" name="files" multiple>
+    <button type="submit">Job erstellen</button>
+  </form>
+</section>
+
+<section class="card">
+  <h1>Jobs</h1>
+  {% if jobs %}
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Auftrag</th><th>Status</th><th>Erstellt</th><th>Logs</th><th>Trace</th></tr>
+    </thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td><a href="/jobs/{{ job.id }}">{{ job.id }}</a></td>
+        <td>{{ excerpt(job.instruction) }}</td>
+        <td><span class="status status-{{ job.status }}">{{ job.status }}</span></td>
+        <td>{{ job.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+        <td>
+          {% if logs_url_for %}
+          <a href="{{ logs_url_for(job.id) }}" target="_blank" rel="noopener">
+            {{ "Live-Logs" if job.status in ("queued", "starting", "running", "publishing") else "Logs" }}
+          </a>
+          {% else %}—{% endif %}
+        </td>
+        <td>
+          {% if jaeger_url_for %}
+          <a href="{{ jaeger_url_for(job.id) }}" target="_blank" rel="noopener">Jaeger</a>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Noch keine Jobs.</p>
+  {% endif %}
+</section>
+{% endblock %}

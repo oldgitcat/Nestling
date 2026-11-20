@@ -1,0 +1,17 @@
+# Lokaler Checkout von Agent Substrate (Third-Party)
+/substrate/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build-Artefakte
+/bin/
+*.egg-info/
+
+
+# Privater Modellschlüssel für agentgateway (nicht committen)
+/deploy/agentgateway/openrouter.key
+.agents

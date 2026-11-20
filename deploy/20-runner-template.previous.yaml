@@ -1,0 +1,36 @@
+# Previous runner template for rollback. Not applied by the default command.
+metadata:
+  atespace: nestling
+  name: nestling-runner-tracing
+workerSelector:
+  matchLabels:
+    workload: nestling-runner
+containers:
+- name: runner
+  image: localhost:5001/nestling-runner@sha256:ac38f5fa987e68530839e4381c8558f216bceddb4f5590d0c59ab2b904cff769
+  command:
+  - python3
+  - /opt/nestling/runner.py
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 8080
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: egress-trust
+    mountPath: /run/ate/egress-trust-bundle
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: egress-trust
+  systemInfo:
+    dataSources:
+    - trustBundle:
+        names:
+        - egress-mitm.ate.dev
+        - system-roots.ate.dev
+        path: trust-bundle.pem

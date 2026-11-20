@@ -1,0 +1,170 @@
+"""Pure unit tests: validation, state machine, naming rules."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from nestling.config import Config
+from nestling.db import can_transition
+from nestling.substrate import KubectlAteAdapter
+from nestling.validation import runner_input_name, safe_display_name
+
+
+def test_state_machine_allows_only_forward_paths():
+    assert can_transition("queued", "starting")
+    assert can_transition("queued", "cancelled")
+    assert can_transition("starting", "running")
+    assert can_transition("running", "publishing")
+    assert can_transition("publishing", "succeeded")
+    assert can_transition("running", "failed")
+    assert not can_transition("succeeded", "running")
+    assert not can_transition("queued", "running")
+    assert not can_transition("cancelled", "starting")
+
+
+def test_safe_display_name_strips_paths_and_control_chars():
+    assert safe_display_name("../../etc/passwd") == "passwd"
+    assert safe_display_name("a/b\\c.txt") == "c.txt"
+    assert safe_display_name("bad\x00name") == "bad_name"
+    assert safe_display_name("") == "upload"
+    assert len(safe_display_name("x" * 400)) == 255
+
+
+def test_runner_input_name_is_deterministic_and_safe():
+    artifact = {"id": "12345678-0000-0000-0000-000000000000", "original_name": "Notes.TXT"}
+    assert runner_input_name(artifact) == "input-12345678.txt"
+    artifact["original_name"] = "ohne-endung"
+    assert runner_input_name(artifact) == "input-12345678"
+
+
+def _config(**overrides):
+    base = dict(
+        postgres_url="postgresql://x",
+        dbos_system_database_url="postgresql://x",
+        s3_endpoint="http://x",
+        s3_bucket="b",
+        s3_region="r",
+        s3_access_key="a",
+        s3_secret_key="s",
+        atespace="nestling",
+        runner_template="t",
+        runner_image="i",
+        kubectl_ate="kubectl-ate",
+        kubeconfig="",
+        substrate_namespace="ate-system",
+        proxy_port_range=(1, 2),
+        model_base_url="https://openrouter.ai/api/v1",
+        model_id="m",
+        model_credential_uri="ate-secret://k8s.io/default/ns1/example-api/token",
+        loki_url="",
+        job_timeout_seconds=900,
+        max_input_files=10,
+        max_input_file_bytes=10,
+        max_input_total_bytes=100,
+        max_output_files=10,
+        max_output_file_bytes=10,
+        cleanup_interval_seconds=60,
+    )
+    base.update(overrides)
+    return Config(**base)
+
+
+def test_model_endpoint_parsing():
+    cfg = _config(model_base_url="https://openrouter.ai/api/v1")
+    assert cfg.model_host == "openrouter.ai"
+    assert cfg.model_port == 443
+    assert cfg.model_tls is True
+
+    cfg = _config(
+        model_base_url="http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1"
+    )
+    assert cfg.model_host == "agentgateway-proxy.agentgateway-system.svc.cluster.local"
+    assert cfg.model_port == 80
+    assert cfg.model_tls is False
+
+    with pytest.raises(ValueError):
+        _config(model_base_url="ftp://insecure.example").model_host
+
+
+def test_egress_policy_without_credential_for_plain_http():
+    adapter = KubectlAteAdapter(
+        kubectl_ate="kubectl-ate",
+        atespace="nestling",
+        template="t",
+        model_host="agentgateway-proxy.agentgateway-system.svc.cluster.local",
+        model_port=80,
+        model_tls=False,
+    )
+    policy = adapter._egress_policy()
+    assert "- http:" in policy
+    assert "- agentgateway-proxy.agentgateway-system.svc.cluster.local" in policy
+    assert "- 80" in policy
+    assert "credentialUri" not in policy
+    adapter.close()
+
+
+def test_egress_policy_injects_credential_over_https():
+    adapter = KubectlAteAdapter(
+        kubectl_ate="kubectl-ate",
+        atespace="nestling",
+        template="t",
+        model_host="openrouter.ai",
+        model_port=443,
+        model_tls=True,
+        credential_uri="ate-secret://k8s.io/default/nestling/openrouter-api-key/api-key",
+    )
+    policy = adapter._egress_policy()
+    assert "- https:" in policy
+    assert "replaceHeaders" in policy
+    assert "ate-secret://k8s.io/default/nestling/openrouter-api-key/api-key" in policy
+    adapter.close()
+
+
+def test_config_repr_hides_secrets():
+    cfg = _config(s3_secret_key="supersecret")
+    assert "supersecret" not in repr(cfg)
+
+
+def test_content_disposition_is_header_safe():
+    from nestling.validation import content_disposition
+
+    for name in ('a"b.txt', "x;y.txt", "ümlaut.txt"):
+        header = content_disposition(name)
+        assert header.startswith('attachment; filename="')
+        assert "filename*=UTF-8''" in header
+        fallback = header[len('attachment; filename="'):].split('"', 1)[0]
+        assert '"' not in fallback
+        assert ";" not in fallback
+
+
+def test_runner_output_names_with_spaces_are_servable(monkeypatch, tmp_path):
+    import importlib.util
+
+    monkeypatch.setenv("NESTLING_WORKSPACE", str(tmp_path))
+    path = Path(__file__).resolve().parent.parent / "runner" / "runner.py"
+    module_name = "nestling_runner_under_test"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+
+        (tmp_path / "output").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "output" / "with space.txt").write_text("hello", encoding="utf-8")
+        (tmp_path / "stray.txt").write_text("meow", encoding="utf-8")
+        (tmp_path / "tmp").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "tmp" / "result.json").write_text('{"answer": ""}', encoding="utf-8")
+
+        assert module.safe_name("with space.txt") == "with space.txt"
+        assert module.RUNNER._collect_outputs() == ""
+        assert sorted(o["name"] for o in module.RUNNER.outputs) == [
+            "stray.txt",
+            "with space.txt",
+        ]
+
+        for bad in ("../etc/passwd", "a/b", ""):
+            with pytest.raises(ValueError):
+                module.safe_name(bad)
+    finally:
+        sys.modules.pop(module_name, None)

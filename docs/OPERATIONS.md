@@ -1,0 +1,582 @@
+# Nestling — Betriebsanleitung (MVP)
+
+## goose im Sandbox
+
+Der Runner startet goose nichtinteraktiv:
+
+```sh
+goose run --no-session --output-format json --with-builtin developer \
+  --max-turns 40 -t "<Auftrag + Pfade>"
+```
+
+Konfiguration ausschließlich über Umgebungsvariablen (kein Keyring, kein
+`goose configure`):
+
+| Variable | Wert |
+|---|---|
+| `GOOSE_PROVIDER` | `openai` |
+| `GOOSE_MODEL` | `NESTLING_MODEL_ID` |
+| `OPENAI_HOST` | Schema + Host aus `NESTLING_MODEL_BASE_URL` |
+| `OPENAI_BASE_PATH` | Pfad aus `NESTLING_MODEL_BASE_URL` + `/chat/completions` |
+| `OPENAI_API_KEY` | Platzhalter `injected-by-egress-gateway`; agentgateway ersetzt ihn |
+| `GOOSE_MODE` | `auto` (autonome Tool-Nutzung) |
+| `GOOSE_DISABLE_KEYRING` | `1` |
+| `SSL_CERT_FILE` | `/run/ate/egress-trust-bundle/trust-bundle.pem` (nur für `https`-Regeln nötig) |
+| `HOME` / `XDG_CONFIG_HOME` | unter `/workspace/tmp` |
+
+goose bekommt die Eingabedateien als Pfade unter `/workspace/input/`
+genannt und schreibt Ergebnisse nach `/workspace/output/`. Der Runner erfasst
+stdout als finale Antwort (das JSON-Dokument wird robust aus dem Banner
+extrahiert) und sammelt die Dateien aus dem Output-Verzeichnis ein.
+
+Das Modell muss **Tool-Calling** unterstützen, weil goose seine Developer-
+Extension (Shell, Dateien lesen/schreiben) nutzt.
+
+## Betriebsgrenze
+
+Nestling ist ein **internes Einzelbenutzersystem ohne Anmeldung**. Es darf nicht
+öffentlich erreichbar sein. Zugriff ausschließlich über
+
+```sh
+kubectl -n nestling port-forward svc/nestling-app 8080:8080
+```
+
+und dann <http://127.0.0.1:8080>. Der Service ist `ClusterIP`; es gibt keinen
+Ingress, keine Anmeldung und keine Mandantentrennung.
+
+## Getestete Versionen
+
+| Komponente | Version |
+|---|---|
+| Kubernetes (kind) | v1.37.0 |
+| Agent Substrate | `main` @ `dc747ef8` (MicroVM-Klasse: Kata + Cloud Hypervisor) |
+| Runner-Image | `python:3.12-slim` + goose 1.60.2 (stdlib-Runner) |
+| goose | 1.60.2, Provider `openai` gegen einen OpenAI-kompatiblen Endpunkt |
+| DBOS Transact | 3.6.0 |
+| PostgreSQL | 17 (alpine) |
+| RustFS | 1.0.3 |
+| App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
+| Modellendpunkt | agentgateway v1.7.0 → OpenRouter, `google/gemini-2.5-flash-lite` (fest) |
+| agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
+| Grafana / Tempo | Grafana-Chart 10.5.15 (Grafana 12.3.1), Tempo-Chart 1.24.4 (Tempo 2.9.0) |
+| Loki | 3.7.10, Single-Binary, Filesystem/TSDB, 2-GiB-PVC |
+
+## Voraussetzungen
+
+1. **Substrate ist installiert** (`ate-system`) und die MicroVM-Klasse ist
+   nutzbar: KVM auf dem Node, `microvm`-SandboxConfig `Enabled`,
+   `ate.dev/kvm` als Node-Ressource. Prüfen:
+   ```sh
+   kubectl get sandboxconfig microvm
+   kubectl get node kind-control-plane -o jsonpath='{.status.capacity.ate\.dev/kvm}{"\n"}'
+   ```
+2. **`kubectl-ate`** auf dem Arbeitsrechner (`go install ./cmd/kubectl-ate` im
+   Substrate-Checkout) und ein `kubeconfig` auf den Cluster.
+3. **Images intern verfügbar** in der kind-Registry `localhost:5001`.
+4. **agentgateway** mit Gateway API CRDs installiert (siehe
+   [agentgateway und Observability](#agentgateway-und-observability)).
+
+## Images bauen
+
+```sh
+# Runner (im Sandbox). goose wird beim Build aus dem offiziellen Release geholt.
+docker build --build-arg GOOSE_VERSION=1.60.2 \
+  -t localhost:5001/nestling-runner:dev runner/
+docker push localhost:5001/nestling-runner:dev
+docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-runner:dev
+# -> Digest in deploy/20-runner-template.yaml und deploy/42-configmap.yaml eintragen
+
+# App (FastAPI + DBOS + kubectl-ate)
+mkdir -p /tmp/nestling-app-build/bin
+(cd substrate && CGO_ENABLED=0 go build -o /tmp/nestling-app-build/bin/kubectl-ate ./cmd/kubectl-ate)
+cp -r nestling requirements.txt /tmp/nestling-app-build/
+cp Dockerfile.app /tmp/nestling-app-build/Dockerfile
+docker build -t localhost:5001/nestling-app:dev /tmp/nestling-app-build
+docker push localhost:5001/nestling-app:dev
+docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-app:dev
+# -> Digest in deploy/44-app.yaml eintragen
+```
+
+App und ActorTemplate referenzieren **per Digest gepinnte** Images. Für einen
+neuen Runner-Digest einen neuen Template-Namen in `deploy/20-runner-template.yaml`
+und in `NESTLING_RUNNER_TEMPLATE` eintragen. Erst umschalten, wenn das neue
+Template einen Golden Tag hat. Das vorherige Template liegt in
+`deploy/20-runner-template.previous.yaml` und kann für einen Rückwechsel
+genutzt werden.
+
+```sh
+kubectl ate create actor-template -f deploy/20-runner-template.yaml
+kubectl ate get actor-template -a nestling
+```
+
+Der ActorTemplate verlangt ein **per Digest gepinntes** Image
+(Substrate lehnt Tags ab, weil ein Image-Wechsel Snapshots invalidiert).
+
+## Substrate-Ressourcen
+
+```sh
+kubectl apply -f deploy/00-namespace.yaml -f deploy/10-substrate-pool.yaml
+kubectl ate create atespace nestling
+kubectl ate create actor-template -f deploy/20-runner-template.yaml
+kubectl ate get actor-template -a nestling   # GOLDEN TAG muss erscheinen
+```
+
+Die Egress-Policy wird **pro Job-Actor** von der Anwendung gesetzt
+(`deploy/30-egress-policy.yaml` ist die Vorlage): nur der Host des
+Modellendpunkts auf dessen Port, sonst nichts. Details unter
+[Modellzugriff](#modellzugriff-über-agentgateway).
+
+## Secrets und Konfiguration
+
+Secret `nestling-secrets` (Postgres, RustFS), am Arbeitsrechner erzeugt und
+nie committet:
+
+```sh
+kubectl -n nestling create secret generic nestling-secrets \
+  --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+  --from-literal=S3_ACCESS_KEY=nestling \
+  --from-literal=S3_SECRET_KEY="$(openssl rand -hex 16)"
+```
+
+Der Modellschlüssel liegt **nicht** hier, sondern in
+`agentgateway-system/openrouter-api-key` (siehe unten). `deploy/43-secret.example.yaml`
+zeigt nur die Schlüsselnamen.
+
+Nicht geheime Werte stehen in `deploy/42-configmap.yaml`;
+`NESTLING_MODEL_BASE_URL` ist standardmäßig
+`http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1`, und
+`NESTLING_MODEL_CREDENTIAL_URI` bleibt leer.
+
+## Modellzugriff über agentgateway
+
+Alle Modellaufrufe gehen von der MicroVM über das Substrate-Egress-Gateway zu
+**agentgateway** und von dort zu OpenRouter:
+
+```
+MicroVM (goose) ──HTTP──▶ atenet-egress ──▶ agentgateway-proxy:80 ──TLS──▶ openrouter.ai
+                                              ▲
+                          Secret openrouter-api-key (nur hier)
+```
+
+- Das Modell ist **fest** verdrahtet: `AgentgatewayModel`
+  `gemini-2-5-flash-lite` bedient genau `google/gemini-2.5-flash-lite`.
+  Ein anderer Modellname in der Anfrage wird mit `model_not_found` abgelehnt.
+- Der Schlüssel wird von agentgateway als `Authorization: Bearer …` eingesetzt.
+  Der Sandbox sendet nur den Platzhalter; weder App noch MicroVM kennen den Key.
+- Die Egress-Policy des Actors ist eine reine `http`-Regel auf
+  `agentgateway-proxy.agentgateway-system.svc.cluster.local:80` – kein
+  Credential, keine MITM-CA nötig.
+
+Installation (idempotent):
+
+```sh
+# Control Plane + CRDs: Third-Party-Helm-Charts, einmalig (offizieller Quickstart)
+helm upgrade -i agentgateway-crds oci://cr.agentgateway.dev/charts/agentgateway-crds \
+  --create-namespace -n agentgateway-system --version v1.7.0
+helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
+  -n agentgateway-system --version v1.7.0 --set controller.image.pullPolicy=Always --wait
+
+# Gateway, Modell, Tracing und Secret: reine Kubernetes-Objekte
+printf '%s' 'sk-or-v1-...' > deploy/agentgateway/openrouter.key   # gitignored
+kubectl apply -k deploy/agentgateway
+```
+
+Prüfen:
+
+```sh
+kubectl -n agentgateway-system get gateway,agentgatewaymodel
+kubectl -n agentgateway-system get agentgatewaymodel -o jsonpath='{.items[0].status.parents[0].conditions}' 
+```
+
+### Fallback: Endpunkt ohne agentgateway
+
+Für einen `https`-Endpunkt (z. B. OpenRouter direkt) bleibt die
+Credential-Injection des Substrate-Egress-Gateways verfügbar: die App erzeugt
+dann eine `https`-Regel mit `replaceHeaders` und `credentialUri`
+(`NESTLING_MODEL_CREDENTIAL_URI` setzen), und das Gateway ersetzt den
+Platzhalter. Dafür müssen zusätzlich:
+
+- der Atespace `nestling` den Namespace `nestling` lesen dürfen (Policy wird
+  nur beim Start geladen):
+  ```sh
+  kubectl -n ate-system patch configmap k8s-credential-provider-namespace-policy \
+    --type merge -p '{"data":{"namespace-policy.yaml":"policies:\n- atespace: nestling\n  allowedNamespaces:\n  - nestling\n"}}'
+  kubectl -n ate-system rollout restart deploy/k8s-credential-provider
+  ```
+- das `egress-trust`-Volume im ActorTemplate gemountet sein (ist es).
+
+### agentgateway und Observability
+
+Alles unter `deploy/observability/` sind **normale Kubernetes-Objekte** – kein
+Helm-Release, kein Script, kein Sidecar. Was im Repo steht, läuft:
+
+```sh
+kubectl apply -k deploy/observability
+```
+
+- `20-tempo.yaml` – Tempo (ConfigMap + Deployment + Service), OTLP auf 4317,
+  Ablage auf `emptyDir`.
+- `30-grafana.yaml` – Grafana mit zwei provisionierten Datenquellen:
+  `Prometheus` für Gateway- und Substrate-Metriken und `Tempo` für Traces.
+  Die Dashboards werden per ConfigMap nach `/var/lib/grafana/dashboards` gemountet.
+- `10-prometheus.yaml` – **eine** laufende Prometheus-Instanz in `telemetry`.
+  Sie scrapt den agentgateway-Proxy auf Port 15020, die annotierten Substrate-Pods
+  und den OTel-Collector. Aus dessen OTLP-Metriken übernimmt Prometheus
+  zusätzlich nur die ausgewählten Controller-Serien für Worker-Readiness,
+  Queue-Tiefe und Reconcile-Fehler. Direkt gescrapte Serien werden nicht
+  ein zweites Mal übernommen. Nach Änderungen an `prometheus.yml` die
+  gemountete Datei mit `promtool check config` prüfen und via `POST /-/reload`
+  am lokalen Prometheus-Port neu laden (ohne TSDB-Neustart).
+
+Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
+ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
+`otel-collector-self`) `UP` sind. Dann den vom kind-Setup mitgelieferten
+Prometheus in `otel-system` deklarativ auf null Replikas setzen:
+
+```sh
+kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
+  -f deploy/observability/disable-substrate-prometheus.yaml
+```
+
+Das ändert nur die Replikazahl. Collector und Jaeger laufen weiter. Der alte
+Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Nach einem
+erneuten Substrate-Setup die Replikazahl prüfen und den Override bei Bedarf
+erneut anwenden. Für die lokale Prometheus-Oberfläche:
+
+```sh
+kubectl -n telemetry port-forward svc/prometheus 9090:9090
+```
+
+Grafana: <http://127.0.0.1:3000> (`admin` / `admin`)
+
+```sh
+kubectl -n telemetry port-forward svc/grafana 3000:80
+```
+
+- **Dashboard → Agentgateway**: Requests, Latenz, Tokens, Time-to-first-token
+  und die Tabelle **LLM traces** unter **Traces (Tempo)**.
+- **Dashboard → Substrate**: Worker-Zustände, gewünschte/bereite Worker,
+  p95-Restore-Zeiten pro Phase, Router-Fehler und die Tabelle **Substrate traces**.
+  Der Namespace-Filter der Metrik-Panels startet auf `nestling`.
+- **Explore → Tempo**: `{resource.service.name="agentgateway"}` für LLM-Spans
+  oder `{resource.service.name="ateapi"}` für Substrate-API-Spans. Ein
+  gefundener Trace lässt sich auch direkt per Trace-ID öffnen. In Grafana
+  nutzt Tempo die HTTP-Abfrage-API auf Port 3200; gRPC-Query-Streaming ist
+  in der provisionierten Datenquelle deaktiviert.
+- Tempo speichert auf einem `emptyDir`; Traces sind nach einem Pod-Neustart weg.
+- Tempo sucht nur in abgeschlossenen Blöcken. Der Stack schneidet deshalb alle
+  2 Minuten einen Block (`max_block_duration: 2m`) und pollt die Blockliste
+  alle 30 Sekunden; `query_backend_after: 0s` verhindert, dass frische Traces
+  im (hier leeren) Ingester gesucht werden. Neue Traces erscheinen dadurch
+  nach etwa 2–3 Minuten.
+
+#### Gemeinsame Trace-Ansicht
+
+Sobald Tempo und der Substrate-Collector bereit sind, den Collector-Override
+anwenden (nur extra ConfigMap, Mount und Argumente; keine Änderung am
+Upstream-Checkout):
+
+```sh
+kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
+  -k deploy/observability/substrate-collector
+kubectl -n otel-system rollout status deployment/opentelemetry-collector
+kubectl ate get actor -a nestling --trace
+```
+
+Der Collector exportiert **alle** Spans nach Jaeger **und** Tempo. Das gilt für
+Substrate-Spans, die Nestling-Job-Spans aus der App und seit der Umstellung
+auch für die agentgateway-Spans: `deploy/agentgateway/20-tracing.yaml` zeigt
+auf den Collector statt direkt auf Tempo. Dadurch enthält derselbe Trace in
+beiden Backends `nestling`, `agentgateway` und – soweit vorhanden – Substrate.
+Es gibt keinen Import alter Jaeger-Traces und keine automatische
+Ende-zu-Ende-Korrelation zwischen Substrate und Nestling; Nestling korreliert
+seine Jobs per `traceparent` mit den LLM-Aufrufen von goose.
+
+Die Dashboards **Nestling Jobs**, **Nestling Logs** und **Substrate** haben
+oben einen **Jaeger UI**-Link (`http://127.0.0.1:16686`). Er ist wie die
+übrigen UI-Links browser-seitig und setzt den Jaeger-Port-Forward voraus.
+
+#### Goose-Skills im Job-Trace
+
+Im Dashboard **Nestling Jobs → Job traces** eine Trace-ID öffnen. `nestling.job`
+zeigt Jobstatus, Laufzeit und die von goose gemeldeten Token-Zähler (falls
+verfügbar). Seine `goose.tool`-Spans zeigen Toolnamen und Ergebnisstatus. Ihre
+Zeitangaben stammen aus Goose-Nachrichten in Sekundenauflösung; sie sind keine
+präzisen Tool-Zeitmessungen. Tempo kann neue Traces erst nach dem Block-Flush
+in der Liste finden.
+
+- `goose.skill.configured` ist ein Ereignis für einen vor Ausführung gefundenen
+  Skill, kein Benutzungsnachweis. `developer` ist eine konfigurierte Extension,
+  kein Skill.
+- Nur ein bestätigter `load_skill`-Aufruf für den Skill selbst ergibt
+  `goose.skill.state=loaded`. Fehlende Antworten bleiben `load_requested`,
+  Tool-Fehler werden `load_failed`. Ein geladener Skill ist kein Beleg für
+  Ergebnisqualität. Die Versionsangabe ist optional und stammt aus den
+  vor dem Start erfassten `SKILL.md`-Metadaten.
+- Nur die App sendet die gefilterten Daten über `NESTLING_OTLP_TRACES_URL`
+  zum Collector. Tool-Argumente/-Ausgaben, Prompts und Dateiinhalte werden
+  nicht exportiert. Die MicroVM bekommt keine weitere Egress-Freigabe.
+  Ohne vollständiges Goose-JSON, z. B. bei einem Prozessabbruch, können
+  die jeweiligen Skill-, Tool- und Token-Angaben fehlen.
+
+#### Live-Logs in Loki
+
+Der Runner schreibt das goose-Transkript als `stream-json` nach
+`/workspace/tmp/goose.jsonl` (plus `goose.err`). Der Workflow zieht neue Bytes
+über denselben Runner-Tunnel und schiebt sie live nach Loki. Die Sandbox
+bekommt **keinen** Loki-Zugang; die App ist der einzige Absender.
+
+Aktivieren bzw. erneut anwenden:
+
+```sh
+kubectl apply -k deploy/observability/loki
+kubectl -n telemetry rollout status deployment/loki --timeout=120s
+kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
+  -k deploy/observability/loki/collector
+kubectl -n otel-system rollout status deployment/opentelemetry-collector --timeout=120s
+kubectl -n telemetry patch deployment grafana --type=strategic \
+  --patch-file deploy/observability/loki/grafana-deployment-patch.yaml
+kubectl -n telemetry rollout status deployment/grafana --timeout=120s
+```
+
+Der Collector exportiert zusätzlich die stdout/stderr von `nestling-app`,
+den Runner-Workern und `agentgateway-proxy` nach Loki. In **Explore → Loki**
+sind die Pod-Logs über `{k8s_namespace_name="nestling"}` bzw.
+`{k8s_namespace_name="agentgateway-system"}` erreichbar. Der Write-Pfad der
+MicroVM bleibt unverändert: Sie spricht nur den Runner und agentgateway an.
+
+`NESTLING_LOKI_URL` steht bereits in `deploy/42-configmap.yaml`. Leer lassen
+deaktiviert den Relay. Nach dem Rollout der App:
+
+- Dashboard **Nestling Logs** öffnen, Job-ID eintragen (oder `.*` für alle).
+- Auto-Refresh steht auf 1 s (`GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s`);
+  Loki zeigt neue Zeilen mit kurzer Verzögerung. Das Dashboard **pollt**
+  weiterhin. Für echtes Streaming: **Explore → Loki**, Query
+  `{app="nestling", job_id="<id>"}` eingeben und **Live** einschalten.
+  Grafana Live nutzt dann einen WebSocket statt Refresh.
+- Die Panels filtern `{app="nestling", stream="goose"}` bzw.
+  `{app="nestling", stream="err"}`.
+- `--debug` für vollständige Tool-Responses ist optional und wird im
+  ActorTemplate über `NESTLING_GOOSE_DEBUG=1` gesetzt. Standard ist aus.
+
+Das Transkript enthält Prompts, Tool-Argumente und Tool-Ergebnisse. Loki ist
+unauthentifiziert und nur im Cluster erreichbar; die Daten nicht nach außen
+exportieren. Der Relay ist best-effort: Bei einem Loki-Ausfall läuft der Job
+weiter, und die App versucht es nach einem kurzen Backoff erneut.
+
+Die vorbereitete Collector-Variante für Pod-Logs bleibt separat:
+[Loki](../deploy/observability/loki/README.md).
+
+## Deployment
+
+Reihenfolge: Daten zuerst, dann die App (sie prüft Postgres und RustFS beim
+Start; bei Fehlschlag startet Kubernetes den Pod neu).
+
+```sh
+kubectl apply -f deploy/40-postgres.yaml
+kubectl apply -f deploy/41-rustfs.yaml
+kubectl apply -f deploy/42-configmap.yaml
+kubectl apply -f <secret>                     # siehe oben
+kubectl apply -f deploy/45-rbac.yaml
+kubectl apply -f deploy/44-app.yaml
+kubectl -n nestling rollout status deploy/nestling-app
+```
+
+Vor der App muss agentgateway laufen (`kubectl apply -k deploy/agentgateway`),
+sonst schlagen alle Jobs mit einem Verbindungsfehler fehl.
+
+**Genau eine App-Replica** (`Recreate`): die DBOS-Queue läuft mit globaler
+Concurrency 2 (`NESTLING_JOB_CONCURRENCY`), aber der Reaper darf nicht doppelt
+laufen. Die Queue-Konfiguration wird bei jedem Start per `register_queue(...
+ on_conflict="always_update")` aktualisiert, damit eine Code-Änderung nicht
+von einer alten Queue-Zeile überschrieben wird.
+
+## Beispieljob
+
+```sh
+kubectl -n nestling port-forward svc/nestling-app 8080:8080
+```
+
+UI: <http://127.0.0.1:8080> — Auftrag eintippen, optional Dateien anhängen.
+Jeder Job in der Liste und auf der Detailseite hat einen **Live-Logs/Logs**-Button
+und einen **Jaeger-Trace**-Button. Der Logs-Button öffnet das Grafana-Dashboard
+`Nestling Logs` mit `var-job_id=<job-id>` und 1-s-Refresh; der Jaeger-Button
+öffnet den Trace über die deterministische Job-Trace-ID. Voraussetzung ist der
+Grafana-/Jaeger-Port-Forward; die Basis-URLs kommen aus `NESTLING_GRAFANA_URL`
+und `NESTLING_JAEGER_URL`.
+
+API:
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/jobs \
+  -F 'instruction=Lies die Textdatei, fasse sie zusammen und speichere summary.txt.' \
+  -F 'files=@text.txt;type=text/plain'
+curl http://127.0.0.1:8080/api/jobs/<id>
+curl -OJ http://127.0.0.1:8080/api/jobs/<id>/artifacts/<artifact-id>
+```
+
+Ergebnis im Testlauf: Status `succeeded`, finale Antwort gesetzt,
+`summary.txt` als Output-Artefakt herunterladbar, danach **kein Actor mehr**
+im Atespace.
+
+## Viele Jobs auf einmal
+
+Ein Burst von 100 `POST /api/jobs` startet **keine 100 MicroVMs**. Es passiert
+Folgendes:
+
+1. Die App schreibt 100 Zeilen in `jobs` und 100 DBOS-Workflows in die Queue.
+   Die DBOS-Queue liegt in derselben Postgres-Instanz (Schema `dbos`).
+2. Nur **zwei** Workflows laufen gleichzeitig; die anderen 98 warten in der
+   Queue. Pro laufendem Workflow entsteht genau eine MicroVM.
+3. Die Job-Erstellung ist begrenzt: vier Uploads werden gleichzeitig gelesen,
+   acht Jobs gleichzeitig in Postgres/RustFS angelegt. Der Rest wartet, ohne
+   unbegrenzt Verbindungen oder Dateipuffer zu öffnen.
+4. Die UI zeigt die letzten 200 Jobs (`list_jobs`-Limit). Mehr braucht
+   Pagination; für 100 reicht es.
+5. Die Laufzeit addiert sich: Bei 100 Jobs und zwei Slots sind es 50 Wellen.
+   Ein Job mit vollem 900-s-Timeout blockiert seinen Slot entsprechend lange;
+   die letzte Welle kann also theoretisch viele Stunden später starten.
+
+Was **nicht** passiert: 100 Actors gleichzeitig, 100 `kubectl-ate proxy` oder
+100 parallele Modellaufrufe. Die Substrate-Worker-Pool-Reserve ist auf drei
+Worker erhöht (zwei Jobs plus Golden-Tag-Headroom).
+
+Die Grenze lässt sich über `NESTLING_JOB_CONCURRENCY` anpassen. Mehr als zwei
+parallele Jobs brauchen mehr Worker-Kapazität und mehr Modell-Kontingent; die
+App bleibt bei einer Replica, solange der Reaper nicht per Leader-Election
+abgesichert ist.
+
+Lasttest (kind, 2026-11-20): 100 Submissions in ~1 s angenommen, danach
+**2 running / 98 queued**, 100 Cancels mit HTTP 200, keine Fehler im App-Log,
+keine zurückgebliebenen Actors, 3 Worker-Pods, 17 idle DBOS-Pool-Verbindungen
++ 1 aktive Query. Die UI zeigte 129 Jobs (100 neue plus 29 alte) innerhalb des
+200er-Limits.
+
+## Abbruch, Timeout, Diagnose
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
+kubectl -n nestling logs deploy/nestling-app --tail=100
+kubectl -n nestling exec deploy/nestling-postgres -- psql -U nestling -d nestling \
+  -c "select id, status, error_code, left(error,200) from jobs order by created_at desc limit 5;"
+kubectl ate get actor -a nestling
+```
+
+- **Abbruch**: `cancel_requested` in der DB; der Workflow ruft `/cancel` im
+  Runner auf, der den Agentenprozess beendet. Bei `queued` wird der
+  DBOS-Workflow verworfen und der Job direkt `cancelled`.
+- **Timeout**: Der Runner beendet den Agentenprozess nach `timeout_seconds`
+  und meldet `timeout`; der Workflow setzt `failed`/`timeout`.
+- **Cleanup-Fehler** bleiben in `jobs.cleanup_error` sichtbar und werden vom
+  Reaper (Default: alle 60 s) wiederholt.
+
+## Netzwerkdurchsetzung
+
+Der Actor erhält ausschließlich eine Egress-Regel für
+den agentgateway-Service auf Port 80 (HTTP, ohne Credential). Praktisch geprüft:
+
+| Ziel | Ergebnis |
+|---|---|
+| `agentgateway-proxy.agentgateway-system.svc.cluster.local:80` | Modellaufruf erfolgreich, Key setzt agentgateway ein |
+| `openrouter.ai` | von der MicroVM nicht erreichbar (nur agentgateway spricht mit OpenRouter) |
+| `example.com` | `Name or service not known` (DNS/Egress verweigert) |
+| Kubernetes-API, Postgres, RustFS | aus dem Sandbox nicht erreichbar |
+
+Der Runner bekommt **keine** Storage-, DB- oder Modell-Zugangsdaten. goose
+sendet nur einen Platzhalter; den echten Key setzt agentgateway außerhalb des
+Sandbox ein. `nestling-secrets` enthält nur Postgres- und S3-Werte (geprüft),
+und in den App-Logs steht kein `sk-or-v1`.
+
+## Persistenz und Neustart
+
+Postgres und RustFS nutzen PVCs. Ein App-Neustart (`rollout restart`) erhält
+Jobs, Antworten und Artefakte; geprüft mit einem abgeschlossenen Job
+(Download nach Neustart = HTTP 200).
+
+DBOS journalliert die Workflow-Schritte. Beim Start werden nicht
+abgeschlossene Workflows wieder aufgenommen; der Actor-Name ist aus der
+Job-ID abgeleitet (`nestling-job-<uuid>`), sodass ein Wiederanlauf den
+vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
+`SetWorkflowID(..., "return-existing")` verhindert doppeltes Einreihen.
+
+## Tests
+
+```sh
+# Unit + Workflow-Tests brauchen ein Postgres
+docker run -d --rm --name nestling-test-pg \
+  -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
+  -p 55432:5432 postgres:17-alpine
+
+NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
+  .venv/bin/pytest -q
+```
+
+Ergebnis (letzter Lauf): **36 passed**. Abgedeckt: Validierung, Limits,
+Zustandsübergänge, End-to-End mit Fake-Adapter, Modellfehler ohne
+Retry, Timeout, Abbruch in der Queue, Idempotenz beim erneuten Einreihen,
+UI-Escaping, die Egress-Regel-Erzeugung für `http` (agentgateway) und
+`https` (Credential-Injection), die Cleanup-Abfrage (nur terminale Jobs),
+sichere `Content-Disposition`-Header, Output-Dateinamen mit Leerzeichen,
+`stream-json`-Parsing und die Loki-Label-/Batch-Erzeugung.
+
+Der Fake-Adapter (`nestling/substrate.py::FakeSubstrate`) startet den echten
+Runner lokal, aber ohne Kubernetes/MicroVM; goose wird dabei durch
+`tests/fake_goose.py` ersetzt. Beides ist klar als Test-Double gekennzeichnet;
+der echte goose-Lauf wurde separat im Cluster geprüft.
+
+## Abnahmekriterien (docs/SPEC.md §18)
+
+| # | Kriterium | Status |
+|---|---|---|
+| 1 | Job über die Oberfläche erstellt | ✅ UI + API; UI-Formular gerendert, API-Lauf ausgeführt |
+| 2 | Eingabedatei kommt im Runner an | ✅ |
+| 3 | Eigene MicroVM | ✅ `sandboxRuntime.sandboxClass: microvm` |
+| 4 | goose ruft Modellendpunkt auf | ✅ goose 1.60.2 im Sandbox → agentgateway → OpenRouter, Modell fest |
+| 5 | Antwort + `summary.txt` abrufbar | ✅ |
+| 6 | Status/Dateien nach Neustart erhalten | ✅ |
+| 7 | Abbruch und Timeout stoppen die Ausführung | ✅ Abbruch live; Timeout automatisiert |
+| 8 | Worker-Neustart definiert | ⚠️ DBOS-Recovery + Idempotenz implementiert und getestet (Enqueue); echter Crash-Restart nicht ausgeführt |
+| 9 | Nicht erlaubte Netzwerkziele blockiert | ✅ |
+| 10 | Keine MicroVM bleibt dauerhaft zurück | ✅ |
+| 11 | Keine Secrets in Logs/Ergebnissen | ✅ |
+
+## Bekannte Einschränkungen
+
+- **agentgateway muss laufen**: ohne Gateway (oder mit abweichendem Modellnamen)
+  schlagen Jobs fehl; die Sandbox hat keinen direkten Weg zu OpenRouter mehr.
+- **Modell ist fest**: `AgentgatewayModel` bedient nur
+  `google/gemini-2.5-flash-lite`. Ein anderes Modell braucht ein weiteres
+  `AgentgatewayModel` und `NESTLING_MODEL_ID`.
+- **Secret nur im Gateway-Namespace**: `openrouter-api-key` liegt in
+  `agentgateway-system`; für den `https`-Fallback (Credential-Injection) muss
+  es zusätzlich in `nestling` liegen.
+- **Jaeger nicht als Grafana-Datasource**: Jaeger 2.22 bietet die
+  Legacy-Query-API nicht mehr, die Grafanas Jaeger-Datasource erwartet. Die
+  Grafana-Trace-Ansicht nutzt deshalb Tempo. Jaeger enthält dieselben Traces
+  und ist über die eigene UI sowie den **Jaeger-Trace**-Button pro Job
+  erreichbar. Tempo und Jaeger speichern auf `emptyDir` (Traces überleben
+  keinen Pod-Neustart).
+- **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
+  nur per Port-Forward erreichbar; Tempo und Prometheus ohne Persistenz
+  (`emptyDir`). Loki nutzt ein 2-GiB-PVC mit **7-Tage-Retention** über den
+  Compactor, aber ohne Backup. Die Retention löscht Blöcke asynchron
+  (`compaction_interval: 10m`, `retention_delete_delay: 2h`); bis dahin kann
+  der Speicher über sieben Tage anwachsen.
+- **MITM-Trust** (nur `https`-Fallback): Der Actor braucht das
+  `egress-trust`-Volume im Template und `SSL_CERT_FILE` in goose.
+- **goose-Image ist groß**: der goose-Binary ist ~204 MB; der Runner-Pull ist
+  entsprechend. Das Image wird beim Build aus GitHub geholt, der laufende Job
+  braucht nur agentgateway.
+- **Tool-Calling nötig**: goose nutzt die Developer-Extension; Modelle ohne
+  Function-Calling funktionieren nicht.
+- **Internet nötig**: agentgateway spricht TLS mit openrouter.ai.
+- **Zwei Jobs gleichzeitig** (Queue-Concurrency 2, konfigurierbar), eine
+  App-Replica. Weitere Jobs warten in der Queue; die UI zeigt die letzten 200.
+- **Keine automatische Wiederholung** fehlgeschlagener Agentenläufe.
+- **Kein Auth/keine Mandanten**; nur Port-Forward.
+- **Timeout-Live-Test** bei 900 s nicht abgewartet; durch automatisierten
+  Test mit 2 s Limit abgedeckt.
+- **Echter Worker-Crash** während eines Laufs wurde nicht ausgeführt.
+- **Live-Logs sind best-effort**: Bei einem Loki-Ausfall läuft der Job weiter,
+  die App versucht den Relay nach einem Backoff erneut. Logs, die vor dem
+  Löschen des Actors nicht übertragen wurden, sind verloren.

@@ -1,1 +1,271 @@
 # Nestling
+
+Nestling ist eine interne Einzelbenutzer-Web-App, die einen Auftrag in einer
+eigenen **Agent-Substrate-MicroVM** ausführt. In der VM läuft **goose**; die App
+verwaltet Jobs, Eingaben, Status, Logs und Ergebnisdateien.
+
+Der Fokus liegt auf einer klaren Trennung: Die Sandbox bekommt keine
+Datenbank-, Storage- oder Kubernetes-Zugangsdaten und erreicht nur den
+Modell-Proxy. Alles andere läuft über die Anwendung.
+
+> **Status:** MVP läuft in einem kind-Cluster mit Substrate (Kata +
+> Cloud Hypervisor), goose 1.60.2, agentgateway, PostgreSQL, RustFS sowie
+> Loki/Tempo/Jaeger/Prometheus/Grafana. Interne Entwicklungs- und
+> Einzelbenutzerumgebung, keine Anmeldung.
+
+## Features
+
+- Job über Web-UI oder JSON-API anlegen, optional Dateien hochladen.
+- **Eine MicroVM pro Job**, kein Container-Fallback.
+- goose mit OpenAI-kompatiblem Endpunkt über **agentgateway**; Modell fest
+  auf `google/gemini-2.5-flash-lite`.
+- Eingaben und Ergebnisse über einen HTTP-Tunnel in die VM und zurück; keine
+  S3-/Postgres-/Kubernetes-Credentials in der Sandbox.
+- Egress aus der VM ausschließlich zu agentgateway. Kein direkter
+  OpenRouter-Zugriff, kein DNS zu fremden Hosts.
+- Dauerhafte DBOS-Workflows, Abbruch, Timeout, Cleanup und Reaper.
+- **Zwei Jobs gleichzeitig** (`NESTLING_JOB_CONCURRENCY`, Default 2); weitere
+  Jobs warten in der Queue. Ein Burst von 100 Jobs startet keine 100 VMs.
+- Live-Transkripte in Loki, per-Job-Buttons für Logs und Jaeger-Traces.
+- Traces von App, agentgateway und Substrate über einen OTel-Collector nach
+  Jaeger und Tempo.
+
+## Architektur
+
+```mermaid
+flowchart TB
+    B[Browser] --> A[FastAPI + DBOS]
+    A --> PG[(PostgreSQL)]
+    A --> S3[(RustFS)]
+    A --> SUB[Substrate-Adapter]
+    SUB --> VM[MicroVM pro Job]
+    VM --> R[Runner]
+    R --> G[goose]
+    G --> AGW[agentgateway]
+    AGW --> OR[OpenRouter]
+    A --> LOKI[(Loki)]
+    A --> COL[OTel-Collector]
+    COL --> TEMPO[(Tempo)]
+    COL --> JAEGER[(Jaeger)]
+    PROM[Prometheus] -. scrapes .-> AGW
+    PROM -. scrapes .-> COL
+    GRAF[Grafana] --> PROM
+    GRAF --> TEMPO
+    GRAF --> LOKI
+```
+
+Der Job-Workflow:
+
+```text
+POST /api/jobs
+  → Job + Artefakte in Postgres/RustFS
+  → DBOS-Queue
+  → Actor/MicroVM aus dem Runner-Template
+  → POST /run, PUT /inputs/<name>, POST /start
+  → goose schreibt stream-json nach /workspace/tmp
+  → GET /status, GET /outputs/<name>
+  → Ergebnisse in RustFS, Logs nach Loki
+  → Actor löschen
+```
+
+## Stack
+
+| Aufgabe | Komponente |
+|---|---|
+| Backend und UI | FastAPI, Jinja2, serverseitig gerendert |
+| Workflow | DBOS Transact 3.6 |
+| Metadaten | PostgreSQL 17 |
+| Dateien | RustFS (S3-kompatibel) |
+| Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
+| Agent | goose 1.60.2 |
+| Modellzugriff | agentgateway v1.7.0 → OpenRouter |
+| Logs | Loki 3.7.10 |
+| Traces | Tempo 2.9.0 und Jaeger 2.22 |
+| Metriken | Prometheus (eine Instanz in `telemetry`) |
+| Dashboards | Grafana 12.3.1 |
+| Deployment | Kubernetes-Manifeste, `kubectl apply` / `kubectl apply -k` |
+
+## Schnellstart
+
+Voraussetzungen:
+
+- Kubernetes-Cluster mit Substrate in `ate-system` und nutzbarer
+  MicroVM-Sandbox (KVM).
+- `kubectl` und `kubectl-ate`.
+- Images in der kind-Registry `localhost:5001`.
+- agentgateway mit Gateway-API-CRDs.
+
+Die vollständige, geprüfte Reihenfolge – Images bauen, Secrets, Substrate-
+Ressourcen, agentgateway, Observability und Loki – steht in
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md). Danach reichen diese
+Port-Forwards:
+
+```sh
+kubectl -n nestling port-forward svc/nestling-app 8080:8080
+kubectl -n telemetry port-forward svc/grafana 3000:80
+kubectl -n otel-system port-forward svc/jaeger 16686:16686
+kubectl -n telemetry port-forward svc/loki 3100:3100
+```
+
+Dann <http://127.0.0.1:8080> öffnen und einen Job anlegen. Das Modell muss
+Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
+
+## Nutzung
+
+### Oberfläche
+
+- **Neuer Auftrag:** Textfeld und optional Dateien.
+- **Jobliste:** Status, Logs- und Trace-Link pro Job.
+- **Jobdetails:** Eingaben, finale Antwort, Ergebnisdateien, Abbruch.
+- **Live-Logs:** öffnet das Grafana-Dashboard `Nestling Logs` mit der Job-ID.
+- **Jaeger-Trace:** öffnet den Trace über die deterministische Job-Trace-ID.
+
+### API
+
+`POST /api/jobs` erwartet `multipart/form-data`:
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/jobs \
+  -F 'instruction=Lies die Datei und fasse sie zusammen.' \
+  -F 'files=@text.txt;type=text/plain'
+```
+
+Weitere Endpunkte:
+
+| Methode | Pfad | Zweck |
+|---|---|---|
+| `GET` | `/api/jobs` | Jobs auflisten (max. 200) |
+| `POST` | `/api/jobs` | Job anlegen |
+| `GET` | `/api/jobs/{id}` | Jobdetails und Artefakte |
+| `POST` | `/api/jobs/{id}/cancel` | Abbruch anfordern |
+| `GET` | `/api/jobs/{id}/artifacts/{artifact_id}` | Artefakt herunterladen |
+| `GET` | `/healthz` | Health-Check |
+
+Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar.
+
+## Konfiguration
+
+Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
+
+| Variable | Bedeutung |
+|---|---|
+| `NESTLING_POSTGRES_URL` | Postgres-Verbindung für Jobs und DBOS |
+| `NESTLING_S3_ENDPOINT`, `NESTLING_S3_BUCKET` | RustFS/S3-Ziel |
+| `NESTLING_S3_ACCESS_KEY`, `NESTLING_S3_SECRET_KEY` | S3-Zugang (Secret) |
+| `NESTLING_MODEL_BASE_URL` | OpenAI-kompatibler Endpunkt (agentgateway) |
+| `NESTLING_MODEL_ID` | Modell-ID, aktuell `google/gemini-2.5-flash-lite` |
+| `NESTLING_MODEL_CREDENTIAL_URI` | Nur für HTTPS-Credential-Injection |
+| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-logs3` |
+| `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
+| `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
+| `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
+| `NESTLING_LOKI_URL` | Loki-Push für Live-Logs; leer deaktiviert |
+| `NESTLING_GRAFANA_URL` | Browser-URL für Logs-Buttons |
+| `NESTLING_JAEGER_URL` | Browser-URL für Jaeger-Trace-Buttons |
+| `NESTLING_OTLP_TRACES_URL` | OTLP-Endpunkt des Collectors |
+
+Die vollständige Liste inklusive Datei- und Ausgabelimits steht in
+[`nestling/config.py`](nestling/config.py) und
+[`deploy/42-configmap.yaml`](deploy/42-configmap.yaml). Secrets gehören nicht
+in die ConfigMap.
+
+## Observability
+
+| Dienst | URL | Hinweis |
+|---|---|---|
+| Grafana | <http://127.0.0.1:3000> | `admin` / `admin` |
+| Prometheus | <http://127.0.0.1:9090> | eine Instanz in `telemetry` |
+| Loki | <http://127.0.0.1:3100> | Logs, 7-Tage-Retention |
+| Tempo | <http://127.0.0.1:13200> | Trace-Backend für Grafana |
+| Jaeger | <http://127.0.0.1:16686> | eigene Trace-UI |
+| agentgateway UI | <http://127.0.0.1:15000/ui/> | Gateway-Zustand |
+
+Grafana-Dashboards:
+
+- **Agentgateway:** Requests, Latenz, Tokens, LLM-Traces.
+- **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler.
+- **Nestling Jobs:** Job-Traces in Tempo.
+- **Nestling Logs:** goose-Transkript und stderr, 1-s-Refresh, Jaeger-Link.
+
+Alle Traces laufen über den OTel-Collector und werden nach **Jaeger und
+Tempo** exportiert. Grafana nutzt Tempo, weil Jaeger 2.22 die von Grafana
+erwartete Legacy-Query-API nicht mehr anbietet; die Dashboards und die
+Job-Seite verlinken stattdessen die Jaeger-UI.
+
+## Sicherheit und Betriebsgrenze
+
+Nestling ist ein **internes Einzelbenutzersystem ohne Anmeldung**. Es darf
+nicht öffentlich erreichbar sein; der Zugriff erfolgt über Port-Forward oder
+einen bereits abgesicherten internen Zugang.
+
+- Der Service ist `ClusterIP`; es gibt keinen Ingress und keine Mandanten.
+- Die MicroVM erhält keine Storage-, DB- oder Kubernetes-Credentials.
+- Der OpenRouter-Key liegt nur im Secret
+  `agentgateway-system/openrouter-api-key`.
+- Die Sandbox erreicht ausschließlich agentgateway.
+- Grafana (`admin`/`admin`), Loki und die übrigen Observability-Dienste sind
+  nicht gehärtet und nur für die Dev-Umgebung gedacht.
+- Prompts, Tool-Argumente und Dateiinhalte können über das Modell den
+  Vertrauensbereich verlassen. Keine vertraulichen Daten ohne Prüfung
+  hochladen.
+
+## Tests
+
+Die Tests brauchen ein PostgreSQL. Ein vorhandenes Image reicht:
+
+```sh
+docker run -d --rm --name nestling-test-pg \
+  -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling \
+  -e POSTGRES_DB=nestling -p 55432:5432 postgres:17-alpine
+
+NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
+  .venv/bin/pytest -q
+```
+
+Aktueller Stand: **36 passed**. Abgedeckt sind unter anderem Validierung,
+Zustandsübergänge, End-to-End mit Fake-Substrate und Fake-Goose, Timeout,
+Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing, Loki-Batching und die
+UI.
+
+## Repository
+
+```text
+nestling/     FastAPI, DBOS-Workflow, Adapter, Persistenz, Telemetrie
+runner/       HTTP-Runner und goose-Adapter (läuft in der MicroVM)
+deploy/       Kubernetes-Manifeste, agentgateway, Observability, Loki
+docs/         Betriebsanleitung und archivierte Spezifikation
+tests/        Unit-, API- und Telemetrie-Tests
+substrate/    Lokaler Substrate-Checkout (gitignored)
+```
+
+## Bekannte Einschränkungen
+
+- Modell fest auf `google/gemini-2.5-flash-lite`; ein anderes Modell braucht
+  ein weiteres `AgentgatewayModel` und `NESTLING_MODEL_ID`.
+- agentgateway muss laufen; ohne Gateway schlagen Jobs fehl.
+- Genau eine App-Replica, weil der Cleanup-Reaper nicht doppelt laufen darf.
+  Mehr Replicas brauchen Leader-Election oder einen separaten Reaper.
+- Zwei Jobs gleichzeitig; weitere warten in der Queue. Die UI zeigt maximal
+  200 Jobs.
+- Keine automatische Wiederholung fehlgeschlagener Agentenläufe und keine
+  Bewertung der Antwortqualität.
+- Tempo und Jaeger nutzen `emptyDir`; Traces überleben keinen Pod-Neustart.
+  Neue Traces erscheinen in Tempo mit ca. 2–3 Minuten Verzögerung.
+- Loki nutzt ein 2-GiB-PVC mit 7-Tage-Retention, aber ohne Backup. Bei hohem
+  Volumen kann das PVC trotzdem vollaufen.
+- goose ist mit ca. 204 MB im Runner-Image enthalten; der erste Pull ist
+  entsprechend groß.
+- Tool-Calling ist Pflicht; Modelle ohne Function-Calling funktionieren nicht.
+- Internet ist für agentgateway nötig (TLS zu OpenRouter).
+
+## Dokumentation
+
+- [Betriebsanleitung](docs/OPERATIONS.md) – Build, Deployment, Secrets,
+  Tracing, Logs, Fehlerdiagnose.
+- [Ursprüngliche MVP-Spezifikation](docs/SPEC.md) – archivierte Anforderung.
+- [Loki-Deployment](deploy/observability/loki/README.md) – Retention,
+  Collector und lokale Hinweise.
+
+## Lizenz
+
+Siehe [LICENSE](LICENSE).

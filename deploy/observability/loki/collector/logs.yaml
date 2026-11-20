@@ -1,0 +1,27 @@
+# kind runs one collector on the node hosting Nestling. Keep stdout collection
+# scoped to the app, runner worker pods and gateway proxy. No sandbox egress.
+receivers:
+  filelog/nestling:
+    include:
+      - /var/log/pods/nestling_nestling-app-*/*/*.log
+      - /var/log/pods/nestling_nestling-runner-*/*/*.log
+      - /var/log/pods/agentgateway-system_agentgateway-proxy-*/*/*.log
+    include_file_path: true
+    start_at: end
+    operators:
+      - type: container
+        add_metadata_from_filepath: true
+exporters:
+  otlphttp/loki:
+    endpoint: http://loki.telemetry.svc.cluster.local:3100/otlp
+    sending_queue:
+      queue_size: 1000
+service:
+  pipelines:
+    # Add Loki to the existing actor-event pipeline; logs/count is untouched.
+    logs:
+      exporters: [debug, otlphttp/loki]
+    logs/nestling-stdout:
+      receivers: [filelog/nestling]
+      processors: [batch]
+      exporters: [otlphttp/loki]

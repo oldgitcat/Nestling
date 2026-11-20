@@ -1,0 +1,28 @@
+# Tracing for the LLM data plane.
+#
+# agentgateway emits HTTP and LLM spans in the OpenTelemetry GenAI semantic
+# conventions and exports them over OTLP to Tempo (deploy/observability/),
+# which Grafana queries. Substrate's own collector in otel-system exports to
+# Jaeger, but Jaeger 2.22 dropped the legacy query API that Grafana's Jaeger
+# datasource speaks, so the gateway traces go straight to Tempo.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: tracing
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: agentgateway-proxy
+  frontend:
+    tracing:
+      # Route through the shared OpenTelemetry Collector so the same trace is
+      # available in Jaeger and Tempo. TLS is disabled for the cluster-local hop.
+      url: http://opentelemetry-collector.otel-system.svc.cluster.local:4317
+      protocol: GRPC
+      # Every request that starts at the gateway is traced.
+      randomSampling: "true"
+      resources:
+        - name: service.name
+          expression: '"agentgateway"'

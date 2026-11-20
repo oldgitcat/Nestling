@@ -1,0 +1,138 @@
+# Grafana Tempo (single binary) as the trace store for agentgateway.
+#
+# Blocks and WAL live on an emptyDir: traces are gone when the pod restarts.
+# That is the right trade-off for a dev cluster and needs no object storage.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo-config
+  namespace: telemetry
+data:
+  tempo.yaml: |
+    server:
+      http_listen_port: 3200
+
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:4317
+            http:
+              endpoint: 0.0.0.0:4318
+
+    ingester:
+      # Tempo's search only sees completed blocks, not the live head. Cutting
+      # blocks every two minutes makes new traces searchable after ~2-3
+      # minutes instead of half an hour.
+      max_block_duration: 2m
+      complete_block_timeout: 30s
+
+    querier: {}
+
+    query_frontend:
+      search:
+        # By default Tempo serves the last 15 minutes from the ingester and only
+        # older data from blocks. In this single-binary deployment the ingester
+        # search returns nothing, so always query the (quickly flushed) blocks.
+        query_backend_after: 0s
+
+    storage:
+      trace:
+        backend: local
+        # Without this the querier only notices a freshly flushed block on its
+        # next poll (default 5m), so new traces stay invisible for minutes.
+        blocklist_poll: 30s
+        local:
+          path: /var/tempo/traces
+        wal:
+          path: /var/tempo/wal
+
+    compactor:
+      compaction:
+        block_retention: 24h
+
+    overrides:
+      defaults: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo
+  namespace: telemetry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tempo
+  template:
+    metadata:
+      labels:
+        app: tempo
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tempo
+          image: grafana/tempo:2.9.0
+          args:
+            - -config.file=/etc/tempo/tempo.yaml
+          ports:
+            - name: http
+              containerPort: 3200
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3200
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tempo
+            - name: data
+              mountPath: /var/tempo
+      volumes:
+        - name: config
+          configMap:
+            name: tempo-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: tempo
+  ports:
+    - name: http
+      port: 3200
+      targetPort: 3200
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318

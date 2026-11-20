@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Observability for agentgateway and Substrate, as plain Kubernetes objects.
+# Nothing here is rendered by Helm and there is no script: what is in this
+# directory is what runs.
+#
+#   kubectl apply -k deploy/observability
+#
+# The shared Prometheus scrapes agentgateway and Substrate; Substrate's
+# collector and Jaeger stay in otel-system. Apply the separate
+# disable-substrate-prometheus.yaml only after checking the shared targets.
+resources:
+  - 10-prometheus.yaml
+  - 20-tempo.yaml
+  - 30-grafana.yaml
+
+configMapGenerator:
+  # Keep the existing ConfigMap name so dashboards can update without a
+  # Grafana restart. All files are mounted into its provisioning directory.
+  - name: agentgateway-dashboard
+    namespace: telemetry
+    files:
+      - agentgateway-dashboard.json
+      - substrate-dashboard.json
+      - nestling-dashboard.json
+      - nestling-logs-dashboard.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true

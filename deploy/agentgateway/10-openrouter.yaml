@@ -1,0 +1,29 @@
+# The single model Nestling uses. The model id is pinned: the sandbox asks for
+# exactly this name and agentgateway forwards the request to OpenRouter.
+#
+# The API key lives in Secret `agentgateway-system/openrouter-api-key`
+# (key `api-key`, value without a `Bearer ` prefix). The secretGenerator in
+# kustomization.yaml builds it from the gitignored file openrouter.key:
+#   printf '%s' 'sk-or-v1-...' > deploy/agentgateway/openrouter.key
+#   kubectl apply -k deploy/agentgateway
+# It never leaves the gateway namespace: the actors send no credential at all.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: gemini-2-5-flash-lite
+  namespace: agentgateway-system
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: agentgateway-proxy
+      sectionName: http
+  # Client-facing model name; goose sends it verbatim.
+  match:
+    model: google/gemini-2.5-flash-lite
+  provider: Openrouter
+  policies:
+    auth:
+      secretRef:
+        name: openrouter-api-key
+        key: api-key

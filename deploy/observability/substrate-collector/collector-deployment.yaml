@@ -1,0 +1,21 @@
+# Partial server-side apply manifest for the existing Substrate collector.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opentelemetry-collector
+spec:
+  template:
+    spec:
+      containers:
+        - name: otel-collector
+          args:
+            - --config=/conf/otel-collector-config.yaml
+            - --config=/conf-nestling/tempo.yaml
+          volumeMounts:
+            - name: nestling-config
+              mountPath: /conf-nestling
+              readOnly: true
+      volumes:
+        - name: nestling-config
+          configMap:
+            name: nestling-collector-config

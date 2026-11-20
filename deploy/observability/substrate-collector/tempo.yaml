@@ -1,0 +1,13 @@
+# Merge with the existing kind collector config. Keep Jaeger for existing
+# users and add Tempo to the trace pipeline; metrics and logs are untouched.
+exporters:
+  otlp/tempo:
+    endpoint: tempo.telemetry.svc.cluster.local:4317
+    tls:
+      insecure: true
+    sending_queue:
+      queue_size: 1000
+service:
+  pipelines:
+    traces:
+      exporters: [otlp/jaeger, debug, otlp/tempo]

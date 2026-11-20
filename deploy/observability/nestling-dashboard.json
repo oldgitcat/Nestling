@@ -1,0 +1,34 @@
+{
+  "uid": "nestling-jobs",
+  "title": "Nestling Jobs",
+  "description": "Open a job trace to inspect Goose tool calls, reported skill loads, LLM requests and job status.",
+  "schemaVersion": 41,
+  "version": 1,
+  "timezone": "browser",
+  "time": {"from": "now-2h", "to": "now"},
+  "refresh": "30s",
+  "links": [
+    {
+      "title": "Jaeger UI",
+      "url": "http://127.0.0.1:16686",
+      "type": "link",
+      "targetBlank": true,
+      "icon": "external link"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Job traces",
+      "description": "Shows new Nestling jobs in the selected period. Click a trace ID to see job, tool and LLM spans.",
+      "datasource": {"uid": "tempo", "type": "tempo"},
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 14},
+      "targets": [
+        {"refId": "A", "queryType": "traceql", "query": "{ resource.service.name = \"nestling\" && span:name = \"nestling.job\" }", "tableType": "traces", "limit": 20}
+      ],
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "options": {}
+    }
+  ]
+}

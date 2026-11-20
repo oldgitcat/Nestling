@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# agentgateway data plane for Nestling, as plain Kubernetes objects.
+#
+#   printf '%s' 'sk-or-v1-...' > deploy/agentgateway/openrouter.key   # gitignored
+#   kubectl apply -k deploy/agentgateway
+#
+# The control plane and the CRDs come from the upstream Helm charts
+# (docs/OPERATIONS.md); everything Nestling configures is here.
+resources:
+  - 00-gateway.yaml
+  - 10-openrouter.yaml
+  - 20-tracing.yaml
+
+secretGenerator:
+  # Read by agentgateway only. The file is gitignored; the key name inside the
+  # Secret (`api-key`) is what AgentgatewayModel.spec.policies.auth.secretRef
+  # refers to, and the value is the bare API key (no `Bearer ` prefix).
+  - name: openrouter-api-key
+    namespace: agentgateway-system
+    type: Opaque
+    files:
+      - api-key=openrouter.key
+    options:
+      disableNameSuffixHash: true

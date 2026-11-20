@@ -1,0 +1,22 @@
+[project]
+name = "nestling"
+version = "0.1.0"
+description = "Nestling MVP: run one goose-less agent job per Substrate microVM"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165,<1",
+    "uvicorn>=0.30",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "dbos>=2.0",
+    "psycopg[binary]>=3.2,<4",
+    "boto3>=1.34",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
