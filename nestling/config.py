@@ -154,6 +154,8 @@ def _validate(cfg: Config) -> None:
     cfg.model_host  # validates the URL scheme early
     if cfg.job_concurrency < 1:
         raise ValueError("NESTLING_JOB_CONCURRENCY must be at least 1")
+    if cfg.cleanup_interval_seconds < 1:
+        raise ValueError("NESTLING_CLEANUP_INTERVAL_SECONDS must be positive")
     if cfg.loki_url:
         parsed = urlparse(cfg.loki_url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:

@@ -98,6 +98,18 @@ def output_candidates():
         yield entry, os.path.join(WORKSPACE, entry)
 
 
+def output_path(name: str) -> str | None:
+    """Resolve a listed output name to the same path used for collection."""
+    name = safe_name(name)
+    for base in (OUTPUT_DIR, WORKSPACE):
+        if base == WORKSPACE and name in RESERVED_WORKSPACE_ENTRIES:
+            continue
+        path = os.path.join(base, name)
+        if not os.path.islink(path) and os.path.isfile(path):
+            return path
+    return None
+
+
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -136,6 +148,30 @@ def read_log(name: str, offset: int) -> tuple[bytes, int]:
     return b"", offset
 
 
+def parse_json_object(raw: bytes) -> dict:
+    try:
+        body = json.loads(raw or b"{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON: {exc}") from exc
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
+    return body
+
+
+def _positive_int(value, default: int, name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a positive integer") from exc
+    if parsed < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return parsed
+
+
 class Runner:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -157,6 +193,8 @@ class Runner:
     # -- job setup ---------------------------------------------------------
 
     def prepare(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
         instruction = body.get("instruction")
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("instruction must be a non-empty string")
@@ -164,9 +202,15 @@ class Runner:
         if not isinstance(model, dict) or not model.get("base_url") or not model.get("model"):
             raise ValueError("model.base_url and model.model are required")
         traceparent = validated_traceparent(body.get("traceparent"))
-        timeout_seconds = int(body.get("timeout_seconds") or 900)
-        if timeout_seconds < 1 or timeout_seconds > 24 * 3600:
+        timeout_seconds = _positive_int(body.get("timeout_seconds"), 900, "timeout_seconds")
+        if timeout_seconds > 24 * 3600:
             raise ValueError("timeout_seconds out of range")
+        max_output_files = _positive_int(
+            body.get("max_output_files"), MAX_OUTPUT_FILES, "max_output_files"
+        )
+        max_output_file_bytes = _positive_int(
+            body.get("max_output_file_bytes"), MAX_OUTPUT_FILE_BYTES, "max_output_file_bytes"
+        )
 
         with self.lock:
             if self.state == "running":
@@ -179,6 +223,8 @@ class Runner:
                     "model": str(model["model"]),
                 },
                 "timeout_seconds": timeout_seconds,
+                "max_output_files": max_output_files,
+                "max_output_file_bytes": max_output_file_bytes,
             }
             if traceparent is not None:
                 self.job["traceparent"] = traceparent
@@ -210,45 +256,68 @@ class Runner:
 
     # -- execution ---------------------------------------------------------
 
-    def start(self) -> dict:
-        with self.lock:
-            if self.state != "prepared":
-                raise ValueError("no prepared job")
-            job = dict(self.job)
-            job["inputs"] = list(self.inputs)
-            self.state = "running"
-            self.started_at = time.time()
-            self.deadline = time.monotonic() + job["timeout_seconds"]
-            job_path = os.path.join(TMP_DIR, "job.json")
-            with open(job_path, "w", encoding="utf-8") as f:
-                json.dump(job, f)
-
-        result_path = os.path.join(TMP_DIR, "result.json")
+    def _agent_env(self) -> dict[str, str]:
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": TMP_DIR,
             "NESTLING_WORKSPACE": WORKSPACE,
             "PYTHONUNBUFFERED": "1",
         }
-        for key in ("NESTLING_GOOSE_BIN", "NESTLING_GOOSE_MAX_TURNS"):
+        for key in (
+            "NESTLING_GOOSE_BIN",
+            "NESTLING_GOOSE_MAX_TURNS",
+            "NESTLING_GOOSE_DEBUG",
+            "NESTLING_TRUST_BUNDLE",
+        ):
             if key in os.environ:
                 env[key] = os.environ[key]
         for key, value in os.environ.items():
             if key.startswith("FAKE_GOOSE_"):
                 env[key] = value
-        log = open(os.path.join(TMP_DIR, "agent.log"), "ab")
-        self.proc = subprocess.Popen(
-            [sys.executable, AGENT, job_path, result_path],
-            cwd=WORKSPACE,
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        log.close()
-        self.thread = threading.Thread(target=self._monitor, daemon=True)
-        self.thread.start()
-        return {"state": self.state}
+        return env
+
+    def start(self) -> dict:
+        # Hold the lock from the prepared check until proc and monitor exist.
+        # Otherwise /cancel can observe "running" while proc is still None.
+        with self.lock:
+            if self.state != "prepared":
+                raise ValueError("no prepared job")
+            job = dict(self.job)
+            job["inputs"] = list(self.inputs)
+            job_path = os.path.join(TMP_DIR, "job.json")
+            result_path = os.path.join(TMP_DIR, "result.json")
+            log = None
+            proc = None
+            try:
+                with open(job_path, "w", encoding="utf-8") as f:
+                    json.dump(job, f)
+                log = open(os.path.join(TMP_DIR, "agent.log"), "ab")
+                proc = subprocess.Popen(
+                    [sys.executable, AGENT, job_path, result_path],
+                    cwd=WORKSPACE,
+                    env=self._agent_env(),
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                self.proc = proc
+                self.started_at = time.time()
+                self.deadline = time.monotonic() + job["timeout_seconds"]
+                self.state = "running"
+                self.thread = threading.Thread(target=self._monitor, daemon=True)
+                self.thread.start()
+            except Exception as exc:
+                if proc is not None and proc.poll() is None:
+                    self._kill()
+                self.state = "failed"
+                self.error = f"could not start agent: {type(exc).__name__}: {exc}"[:2000]
+                self.ended_at = time.time()
+                self.exit_code = proc.returncode if proc is not None else None
+                raise ValueError(self.error) from exc
+            finally:
+                if log is not None:
+                    log.close()
+            return {"state": self.state}
 
     def _monitor(self) -> None:
         timed_out = False
@@ -303,6 +372,10 @@ class Runner:
                 os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
     def _read_agent_result(self) -> dict:
         with open(os.path.join(TMP_DIR, "result.json"), encoding="utf-8") as f:
@@ -334,6 +407,8 @@ class Runner:
         outputs = []
         count = 0
         seen = set()
+        max_files = self.job.get("max_output_files", MAX_OUTPUT_FILES)
+        max_file_bytes = self.job.get("max_output_file_bytes", MAX_OUTPUT_FILE_BYTES)
         for entry, path in output_candidates():
             if entry in seen:
                 continue
@@ -341,10 +416,10 @@ class Runner:
             if os.path.islink(path) or not os.path.isfile(path):
                 continue
             count += 1
-            if count > MAX_OUTPUT_FILES:
+            if count > max_files:
                 return "too many output files"
             size = os.path.getsize(path)
-            if size > MAX_OUTPUT_FILE_BYTES:
+            if size > max_file_bytes:
                 return f"output file too large: {entry}"
             outputs.append({"name": entry, "size": size, "sha256": sha256_file(path)})
         self.outputs = outputs
@@ -357,7 +432,9 @@ class Runner:
                 self.state = "cancelled"
                 self.error = "cancelled"
                 self.ended_at = time.time()
-            elif self.state == "running" and self.proc:
+            elif self.state == "running":
+                # start() publishes running only after self.proc is set; do not
+                # require the process object again here.
                 self.cancel_requested = True
         return {"state": self.state}
 
@@ -428,12 +505,11 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith("/outputs/"):
             name = urllib.parse.unquote(route[len("/outputs/"):])
             try:
-                name = safe_name(name)
+                path = output_path(name)
             except ValueError:
                 self._error(400, "unsafe file name")
                 return
-            path = os.path.join(OUTPUT_DIR, name)
-            if os.path.islink(path) or not os.path.isfile(path):
+            if path is None:
                 self._error(404, "not found")
                 return
             with open(path, "rb") as f:
@@ -474,8 +550,8 @@ class Handler(BaseHTTPRequestHandler):
         route = self._route()
         if route == "/run":
             try:
-                self._json(200, RUNNER.prepare(json.loads(self._read_body() or b"{}")))
-            except (ValueError, json.JSONDecodeError) as exc:
+                self._json(200, RUNNER.prepare(parse_json_object(self._read_body())))
+            except (ValueError, TypeError) as exc:
                 self._error(400, str(exc))
             return
         if route == "/start":

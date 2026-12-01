@@ -21,6 +21,12 @@ def terminate(proc: subprocess.Popen) -> None:
             os.killpg(os.getpgid(proc.pid), 9)
         except (ProcessLookupError, PermissionError):
             pass
+        try:
+            # SIGKILL guarantees termination; reap it so a long-lived parent
+            # does not retain a zombie and returncode becomes available.
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def free_port(low: int = 0, high: int = 0) -> int:

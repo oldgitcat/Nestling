@@ -34,7 +34,7 @@ def _labels_for_line(line: bytes) -> tuple[str, str]:
     if kind == "message":
         message = event.get("message")
         role = message.get("role") if isinstance(message, dict) else None
-        return "message", role if role in _MESSAGE_ROLES else ""
+        return "message", role if isinstance(role, str) and role in _MESSAGE_ROLES else ""
     if kind == "complete":
         return "usage", ""
     if kind == "error":

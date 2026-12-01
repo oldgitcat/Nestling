@@ -199,6 +199,9 @@ nicht öffentlich erreichbar sein; der Zugriff erfolgt über Port-Forward oder
 einen bereits abgesicherten internen Zugang.
 
 - Der Service ist `ClusterIP`; es gibt keinen Ingress und keine Mandanten.
+- Mutierende Browser-Anfragen mit fremder `Origin` bzw. `Sec-Fetch-Site`
+  werden abgewiesen; Requests ohne Browser-Metadaten von CLI-Clients bleiben
+  möglich.
 - Die MicroVM erhält keine Storage-, DB- oder Kubernetes-Credentials.
 - Der OpenRouter-Key liegt nur im Secret
   `agentgateway-system/openrouter-api-key`.
@@ -224,10 +227,10 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **38 passed**. Abgedeckt sind unter anderem Validierung,
-Zustandsübergänge, End-to-End mit Fake-Substrate und Fake-Goose, Timeout,
-Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing, Loki-Batching,
-Deployment-Konsistenz und die UI.
+Aktueller Stand: **70 passed** (plus 15 Subtests). Abgedeckt sind unter
+anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
+Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
+Loki-Batching, Deployment-Konsistenz und die UI.
 
 ## Repository
 

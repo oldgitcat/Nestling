@@ -7,6 +7,7 @@ imported only by the test suite; production code contains no test double.
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -26,6 +27,7 @@ class FakeSubstrate:
         self.runner_script = runner_script
         self.agent_script = agent_script
         self._procs: dict[str, tuple[subprocess.Popen, int]] = {}
+        self._workspaces: dict[str, str] = {}
         self.created: list[str] = []
         self._lock = threading.RLock()
 
@@ -60,19 +62,25 @@ class FakeSubstrate:
             start_new_session=True,
         )
         log.close()
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"fake runner exited before it was ready: {_tail(log_path)}")
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=1):
-                    break
-            except OSError:
-                time.sleep(0.2)
-        else:
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"fake runner exited before it was ready: {_tail(log_path)}")
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                terminate(proc)
+                raise RuntimeError("fake runner did not become ready")
+        except Exception:
             terminate(proc)
-            raise RuntimeError("fake runner did not become ready")
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise
         self._procs[actor] = (proc, port)
+        self._workspaces[actor] = workspace
 
     def apply_egress_policy(self, actor: str) -> None:
         return None
@@ -90,6 +98,9 @@ class FakeSubstrate:
         entry = self._procs.pop(actor, None)
         if entry:
             terminate(entry[0])
+        workspace = self._workspaces.pop(actor, None)
+        if workspace:
+            shutil.rmtree(workspace, ignore_errors=True)
 
     def list_actors(self) -> list[str]:
         with self._lock:

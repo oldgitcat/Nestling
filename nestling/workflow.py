@@ -12,6 +12,7 @@ the rest; it does not re-run the agent after a technical failure.
 from __future__ import annotations
 
 import contextlib
+import logging
 import mimetypes
 import os
 import time
@@ -27,9 +28,11 @@ from . import db as jobs
 from . import telemetry
 from .config import Config
 from .loki import LokiPusher
-from .runner_client import RunnerClient
+from .runner_client import RunnerClient, RunnerError
 from .substrate import SubstrateAdapter, actor_name_for
 from .validation import runner_input_name
+
+log = logging.getLogger(__name__)
 
 DBOS_SYSTEM_DATABASE_URL = (
     os.environ.get("NESTLING_DBOS_SYSTEM_DATABASE_URL")
@@ -113,6 +116,12 @@ def workflow_id_for(job_id: str) -> str:
     return f"nestling-job-{job_id}"
 
 
+def output_object_key(job_id: str, name: str) -> str:
+    """Deterministic object key so a recovered publish overwrites, not forks."""
+    digest = uuid.uuid5(uuid.NAMESPACE_URL, f"nestling:{job_id}:{name}").hex
+    return f"outputs/{job_id}/{digest}"
+
+
 def enqueue_job(job_id: str) -> None:
     if JOB_QUEUE is None:
         raise RuntimeError("DBOS is not started")
@@ -153,7 +162,7 @@ def _raise_if_cancelled(job_id: str) -> dict:
 
 
 def _cancel_quietly(runner: RunnerClient) -> None:
-    with contextlib.suppress(httpx.HTTPError):
+    with contextlib.suppress(httpx.HTTPError, RunnerError):
         runner.cancel()
 
 
@@ -169,10 +178,18 @@ def _relay_logs(runner: RunnerClient, job_id: str, offsets: dict[str, int]) -> N
     for name in ("goose", "err"):
         try:
             data, next_offset = runner.logs(name, offsets.get(name, 0))
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, RunnerError, ValueError):
+            continue
+        try:
+            accepted = loki.push(job_id=job_id, stream=name, data=data)
+        except Exception:
+            # The relay is explicitly best effort and must never determine the
+            # job outcome, even if a malformed transcript or Loki payload
+            # surprises the label parser.
+            log.warning("Loki relay failed for job %s stream %s", job_id, name, exc_info=True)
             continue
         if data:
-            if loki.push(job_id=job_id, stream=name, data=data):
+            if accepted:
                 offsets[name] = next_offset
         elif next_offset != offsets.get(name, 0):
             offsets[name] = next_offset
@@ -209,6 +226,8 @@ def _step_submit(job_id: str, actor: str) -> None:
                     model_base_url=svc.config.model_base_url,
                     model_id=job["model_id"],
                     timeout_seconds=job["timeout_seconds"],
+                    max_output_files=svc.config.max_output_files,
+                    max_output_file_bytes=svc.config.max_output_file_bytes,
                     traceparent=telemetry.traceparent(job_id),
                 )
                 uploaded: set[str] = set()
@@ -279,12 +298,24 @@ def _step_publish(job_id: str, actor: str, log_offsets: dict[str, int] | None = 
             state = runner.status()
             if state["state"] != "succeeded":
                 return {"ok": False, "error": state.get("error") or "runner did not succeed"}
+            existing = [
+                artifact
+                for artifact in svc.store.list_artifacts(job_id)
+                if artifact["kind"] == "output"
+            ]
+            if existing:
+                # The metadata transaction committed before a crash and the
+                # step is being replayed. The published result is already
+                # complete and must not be duplicated or rewritten.
+                return {"ok": True, "answer": state.get("answer", "")}
             staged: list[dict] = []
             written: list[str] = []
             try:
                 for output in state.get("outputs", []):
                     data = runner.output(output["name"])
-                    key = f"outputs/{job_id}/{uuid.uuid4().hex}"
+                    if len(data) > svc.config.max_output_file_bytes:
+                        raise RunnerError(f"output {output['name']!r} exceeds the configured limit")
+                    key = output_object_key(job_id, output["name"])
                     media_type = mimetypes.guess_type(output["name"])[0] or "application/octet-stream"
                     svc.objects.put_bytes(key, data, media_type=media_type)
                     written.append(key)
@@ -298,13 +329,16 @@ def _step_publish(job_id: str, actor: str, log_offsets: dict[str, int] | None = 
                             "media_type": media_type,
                         }
                     )
+                if len(staged) > svc.config.max_output_files:
+                    raise RunnerError("runner returned too many output files")
+                # Metadata and object staging fail together: a metadata error
+                # rolls the uploaded objects back instead of orphaning them.
+                svc.store.add_output_artifacts(staged)
             except Exception:
                 for key in written:
                     with contextlib.suppress(Exception):
                         svc.objects.delete_bytes(key)
                 raise
-            # Nothing becomes visible before every file is in storage.
-            svc.store.add_artifacts(staged)
             return {"ok": True, "answer": state.get("answer", "")}
     finally:
         endpoint.close()

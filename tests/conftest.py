@@ -9,6 +9,7 @@ Without it those tests are skipped; the pure unit tests still run.
 """
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,18 @@ def services(config, fake_goose, tmp_path):
         adapter=adapter,
         loki=LokiPusher(""),
     )
+    # DBOS is process-global and outlives TestClient's lifespan. Quiesce any
+    # workflow that a test intentionally left running before closing the
+    # adapter or letting the next test truncate the tables.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        unfinished = store.unfinished()
+        if not unfinished:
+            break
+        for job in unfinished:
+            if not job["cancel_requested"]:
+                store.request_cancel(job["id"])
+        time.sleep(0.1)
     adapter.close()
 
 

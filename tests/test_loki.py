@@ -33,6 +33,8 @@ def test_labels_for_stream_events():
     assert _labels_for_line(b'{"type":"error","message":"boom"}') == ("error", "")
     assert _labels_for_line(b"not json") == ("raw", "")
     assert _labels_for_line(b'{"type":"message","message":{"role":"other"}}') == ("message", "")
+    assert _labels_for_line(b'{"type":"message","message":{"role":[]}}') == ("message", "")
+    assert _labels_for_line(b'{"type":"message","message":{"role":{}}}') == ("message", "")
 
 
 def test_push_groups_lines_by_event_and_role():

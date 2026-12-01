@@ -1,11 +1,12 @@
 """Pure unit tests: validation, state machine, naming rules."""
 
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from nestling.config import Config
+from nestling.config import Config, _validate
 from nestling.db import can_transition
 from nestling.substrate import KubectlAteAdapter
 from nestling.validation import runner_input_name, safe_display_name
@@ -13,6 +14,7 @@ from nestling.validation import runner_input_name, safe_display_name
 
 def test_state_machine_allows_only_forward_paths():
     assert can_transition("queued", "starting")
+    assert can_transition("queued", "failed")
     assert can_transition("queued", "cancelled")
     assert can_transition("starting", "running")
     assert can_transition("running", "publishing")
@@ -126,6 +128,37 @@ def test_config_repr_hides_secrets():
     assert "supersecret" not in repr(cfg)
 
 
+def test_cleanup_interval_must_be_positive():
+    with pytest.raises(ValueError, match="NESTLING_CLEANUP_INTERVAL_SECONDS"):
+        _validate(_config(cleanup_interval_seconds=0))
+
+
+def test_egress_policy_file_is_removed_after_creation(monkeypatch):
+    adapter = KubectlAteAdapter(
+        kubectl_ate="kubectl-ate",
+        atespace="nestling",
+        template="t",
+        model_host="gateway.example",
+        model_port=80,
+        model_tls=False,
+    )
+    seen = {}
+
+    def run(args, timeout=120):
+        path = Path(args[args.index("-f") + 1])
+        seen["path"] = path
+        seen["during"] = path.exists()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(adapter, "_run", run)
+    try:
+        adapter.apply_egress_policy("job-1")
+        assert seen["during"] is True
+        assert not seen["path"].exists()
+    finally:
+        adapter.close()
+
+
 def test_content_disposition_is_header_safe():
     from nestling.validation import content_disposition
 
@@ -157,6 +190,8 @@ def test_runner_output_names_with_spaces_are_servable(monkeypatch, tmp_path):
         (tmp_path / "tmp" / "result.json").write_text('{"answer": ""}', encoding="utf-8")
 
         assert module.safe_name("with space.txt") == "with space.txt"
+        assert module.output_path("stray.txt") == str(tmp_path / "stray.txt")
+        assert module.output_path("with space.txt") == str(tmp_path / "output" / "with space.txt")
         assert module.RUNNER._collect_outputs() == ""
         assert sorted(o["name"] for o in module.RUNNER.outputs) == [
             "stray.txt",

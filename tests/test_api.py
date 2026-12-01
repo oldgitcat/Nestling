@@ -122,6 +122,95 @@ def test_replaying_enqueue_does_not_start_second_actor(client, services):
 
 
 @requires_pg
+def test_cross_site_job_creation_is_rejected(client, services):
+    response = client.post(
+        "/api/jobs",
+        data={"instruction": "csr"},
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert response.status_code == 403
+    assert services.store.list_jobs() == []
+
+    same_origin = client.post(
+        "/api/jobs",
+        data={"instruction": "same origin"},
+        headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert same_origin.status_code == 201
+    wait_for(client, same_origin.json()["id"], TERMINAL)
+
+
+@requires_pg
+def test_input_storage_failure_leaves_no_artifact_metadata(client, services, monkeypatch):
+    calls = []
+    original = services.objects.put_bytes
+
+    def fail_second(key, data, media_type="application/octet-stream"):
+        calls.append(key)
+        if len(calls) == 2:
+            raise RuntimeError("storage unavailable")
+        original(key, data, media_type=media_type)
+
+    monkeypatch.setattr(services.objects, "put_bytes", fail_second)
+    response = client.post(
+        "/api/jobs",
+        data={"instruction": "zwei Dateien"},
+        files=[
+            ("files", ("one.txt", b"one", "text/plain")),
+            ("files", ("two.txt", b"two", "text/plain")),
+        ],
+    )
+
+    assert response.status_code == 500
+    jobs = services.store.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "failed"
+    assert jobs[0]["ended_at"] is not None
+    assert services.store.list_artifacts(jobs[0]["id"]) == []
+    assert services.objects.data == {}
+
+
+@requires_pg
+def test_publish_metadata_failure_removes_staged_objects(client, services, monkeypatch):
+    def fail_metadata(_rows):
+        raise RuntimeError("metadata unavailable")
+
+    monkeypatch.setattr(services.store, "add_output_artifacts", fail_metadata)
+    job = client.post("/api/jobs", data={"instruction": "publish rollback"}).json()
+
+    done = wait_for(client, job["id"], TERMINAL)
+    assert done["status"] == "failed"
+    assert done["error_code"] == "internal"
+    assert not any(key.startswith("outputs/") for key in services.objects.data)
+
+
+@requires_pg
+def test_output_artifact_metadata_is_idempotent(services):
+    job = services.store.create_job(
+        instruction="publish",
+        timeout_seconds=60,
+        model_id="test-model",
+        runner_image="test@sha256:0000",
+        workflow_id="wf-output",
+    )
+    rows = [
+        {
+            "job_id": job["id"],
+            "kind": "output",
+            "object_key": "outputs/one",
+            "original_name": "one.txt",
+            "size_bytes": 1,
+            "media_type": "text/plain",
+        }
+    ]
+
+    assert services.store.add_output_artifacts(rows) is True
+    assert services.store.add_output_artifacts(rows) is False
+    artifacts = services.store.list_artifacts(job["id"])
+    assert [item["original_name"] for item in artifacts] == ["one.txt"]
+
+
+@requires_pg
 def test_ui_pages_render(client):
     job = client.post(
         "/api/jobs",

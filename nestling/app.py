@@ -23,6 +23,7 @@ from . import telemetry
 from . import workflow
 from .config import Config, load_config
 from .loki import LokiPusher
+from .security import is_cross_site_request
 from .storage import ObjectStore
 from .substrate import KubectlAteAdapter, SubstrateAdapter, actor_name_for
 from .validation import content_disposition, safe_display_name
@@ -32,6 +33,9 @@ TEMPLATES = Environment(
     loader=FileSystemLoader(str(BASE_DIR / "templates")),
     autoescape=select_autoescape(["html"]),
 )
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+JOB_POST_PATHS = {"/jobs", "/api/jobs"}
+MAX_MULTIPART_OVERHEAD = 1024 * 1024
 
 
 @dataclass
@@ -107,10 +111,28 @@ def create_app(services: Services | None = None) -> FastAPI:
     app.state.services = svc
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
-    # Bound the burst when many jobs are submitted at once: uploads buffer file
-    # bodies, and each create opens short-lived Postgres/S3 connections.
-    upload_slots = asyncio.Semaphore(4)
-    create_slots = asyncio.Semaphore(8)
+    # Bound the whole request, including multipart parsing, buffered bytes,
+    # database writes and object uploads. A job request must not release its
+    # slot while it is still holding up to max_input_total_bytes in memory.
+    upload_gate = asyncio.Semaphore(4)
+
+    @app.middleware("http")
+    async def protect_request(request: Request, call_next):
+        if request.method not in SAFE_METHODS and is_cross_site_request(request):
+            return JSONResponse({"detail": "cross-site request rejected"}, status_code=403)
+        path = request.url.path
+        if request.method == "POST" and path in JOB_POST_PATHS:
+            length = request.headers.get("content-length")
+            if length:
+                try:
+                    too_large = int(length) > config.max_input_total_bytes + MAX_MULTIPART_OVERHEAD
+                except ValueError:
+                    return JSONResponse({"detail": "invalid content length"}, status_code=400)
+                if too_large:
+                    return JSONResponse({"detail": "request body too large"}, status_code=413)
+            async with upload_gate:
+                return await call_next(request)
+        return await call_next(request)
 
     @app.get("/healthz")
     def healthz():
@@ -195,32 +217,43 @@ def create_app(services: Services | None = None) -> FastAPI:
             job_id=job_id,
         )
         stored: list[str] = []
+        staged: list[dict] = []
         try:
             for original, media_type, data in uploads:
                 key = f"inputs/{job['id']}/{uuid.uuid4().hex}"
                 svc.objects.put_bytes(key, data, media_type=media_type)
                 stored.append(key)
-                svc.store.add_artifact(
-                    job_id=job["id"],
-                    kind="input",
-                    object_key=key,
-                    original_name=original,
-                    size_bytes=len(data),
-                    media_type=media_type,
+                staged.append(
+                    {
+                        "job_id": job["id"],
+                        "kind": "input",
+                        "object_key": key,
+                        "original_name": original,
+                        "size_bytes": len(data),
+                        "media_type": media_type,
+                    }
                 )
+            # Input metadata is committed atomically only after every object is
+            # in storage. A later failure must not leave rows pointing at keys
+            # that the rollback deleted.
+            svc.store.add_artifacts(staged)
         except Exception as exc:
             for key in stored:
                 with contextlib.suppress(Exception):
                     svc.objects.delete_bytes(key)
-            svc.store.transition(job["id"], jobs.FAILED, error=f"input storage failed: {exc}", ended=True)
-            raise HTTPException(status_code=500, detail="could not store inputs")
+            with contextlib.suppress(Exception):
+                svc.store.transition(
+                    job["id"], jobs.FAILED, error=f"input storage failed: {exc}", ended=True
+                )
+            raise HTTPException(status_code=500, detail="could not store inputs") from exc
         try:
             workflow.enqueue_job(str(job["id"]))
         except Exception as exc:
-            svc.store.transition(
-                job["id"], jobs.FAILED, error=f"could not enqueue job: {exc}", ended=True
-            )
-            raise HTTPException(status_code=500, detail="could not start job")
+            with contextlib.suppress(Exception):
+                svc.store.transition(
+                    job["id"], jobs.FAILED, error=f"could not enqueue job: {exc}", ended=True
+                )
+            raise HTTPException(status_code=500, detail="could not start job") from exc
         return svc.store.get_job(job["id"])
 
     # -- UI ----------------------------------------------------------------
@@ -241,10 +274,8 @@ def create_app(services: Services | None = None) -> FastAPI:
         instruction: str = Form(default=""),
         files: list[UploadFile] = File(default=[]),
     ):
-        async with upload_slots:
-            uploads = await read_uploads([f for f in files if f.filename])
-        async with create_slots:
-            job = await asyncio.to_thread(create_job, instruction, uploads)
+        uploads = await read_uploads([f for f in files if f.filename])
+        job = await asyncio.to_thread(create_job, instruction, uploads)
         return RedirectResponse(url=f"/jobs/{job['id']}", status_code=303)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -281,10 +312,8 @@ def create_app(services: Services | None = None) -> FastAPI:
         instruction: str = Form(default=""),
         files: list[UploadFile] = File(default=[]),
     ):
-        async with upload_slots:
-            uploads = await read_uploads([f for f in files if f.filename])
-        async with create_slots:
-            job = await asyncio.to_thread(create_job, instruction, uploads)
+        uploads = await read_uploads([f for f in files if f.filename])
+        job = await asyncio.to_thread(create_job, instruction, uploads)
         return JSONResponse(_public(job), status_code=201)
 
     @app.get("/api/jobs/{job_id}")

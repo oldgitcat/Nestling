@@ -422,9 +422,9 @@ Folgendes:
    Die DBOS-Queue liegt in derselben Postgres-Instanz (Schema `dbos`).
 2. Nur **zwei** Workflows laufen gleichzeitig; die anderen 98 warten in der
    Queue. Pro laufendem Workflow entsteht genau eine MicroVM.
-3. Die Job-Erstellung ist begrenzt: vier Uploads werden gleichzeitig gelesen,
-   acht Jobs gleichzeitig in Postgres/RustFS angelegt. Der Rest wartet, ohne
-   unbegrenzt Verbindungen oder Dateipuffer zu öffnen.
+3. Die Job-Erstellung ist begrenzt: höchstens vier Job-Requests werden
+   gleichzeitig geparst, gepuffert und in Postgres/RustFS angelegt. Der Rest
+   wartet, ohne unbegrenzt Verbindungen oder Dateipuffer zu öffnen.
 4. Die UI zeigt die letzten 200 Jobs (`list_jobs`-Limit). Mehr braucht
    Pagination; für 100 reicht es.
 5. Die Laufzeit addiert sich: Bei 100 Jobs und zwei Slots sind es 50 Wellen.
@@ -498,7 +498,7 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
 
-# Unit + Workflow-Tests brauchen ein Postgres
+# API- und Workflow-Tests brauchen ein Postgres; reine Unit-Tests laufen ohne
 docker run -d --rm --name nestling-test-pg \
   -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
   -p 55432:5432 postgres:17-alpine
@@ -507,13 +507,13 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **38 passed**. Abgedeckt: Validierung, Limits,
-Zustandsübergänge, End-to-End mit Fake-Adapter, Modellfehler ohne
-Retry, Timeout, Abbruch in der Queue, Idempotenz beim erneuten Einreihen,
-UI-Escaping, die Egress-Regel-Erzeugung für `http` (agentgateway) und
-`https` (Credential-Injection), die Cleanup-Abfrage (nur terminale Jobs),
-Deployment-Konsistenz (Runner-Image/Template),
-sichere `Content-Disposition`-Header, Output-Dateinamen mit Leerzeichen,
+Ergebnis (letzter Lauf): **70 passed** (plus 15 Subtests). Abgedeckt:
+Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
+Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
+erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`
+(agentgateway) und `https` (Credential-Injection), die Cleanup-Abfrage (nur
+terminale Jobs), Deployment-Konsistenz (Runner-Image/Template), sichere
+`Content-Disposition`-Header, Output-Dateinamen mit Leerzeichen,
 `stream-json`-Parsing und die Loki-Label-/Batch-Erzeugung.
 
 Der Fake-Adapter (`tests/support/fake_substrate.py::FakeSubstrate`) startet den

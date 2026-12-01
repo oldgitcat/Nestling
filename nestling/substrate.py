@@ -129,11 +129,16 @@ class KubectlAteAdapter:
         # other's policy between write and `kubectl-ate create`.
         policy = Path(self._tmpdir) / f"egress-policy-{actor}.yaml"
         policy.write_text(self._egress_policy(), encoding="utf-8")
-        result = self._run(
-            ["create", "egress-policy", actor, *self._actor_args(), "-f", str(policy)]
-        )
-        if result.returncode != 0 and "already exists" not in (result.stderr + result.stdout).lower():
-            raise RuntimeError(f"create egress policy failed: {result.stderr.strip() or result.stdout.strip()}")
+        try:
+            result = self._run(
+                ["create", "egress-policy", actor, *self._actor_args(), "-f", str(policy)]
+            )
+            if result.returncode != 0 and "already exists" not in (result.stderr + result.stdout).lower():
+                raise RuntimeError(
+                    f"create egress policy failed: {result.stderr.strip() or result.stdout.strip()}"
+                )
+        finally:
+            policy.unlink(missing_ok=True)
 
     def _egress_policy(self) -> str:
         """The one egress rule the actor gets: the model endpoint and nothing else.

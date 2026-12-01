@@ -22,7 +22,10 @@ CANCELLED = "cancelled"
 TERMINAL = {SUCCEEDED, FAILED, CANCELLED}
 
 ALLOWED_TRANSITIONS = {
-    QUEUED: {STARTING, CANCELLED},
+    # Job creation can fail before the workflow starts (input storage or
+    # enqueue), and a recovered workflow can fail before its first status step
+    # commits. Both cases must be able to record a terminal failure.
+    QUEUED: {STARTING, FAILED, CANCELLED},
     STARTING: {RUNNING, FAILED, CANCELLED},
     RUNNING: {PUBLISHING, FAILED, CANCELLED},
     PUBLISHING: {SUCCEEDED, FAILED, CANCELLED},
@@ -219,6 +222,24 @@ class Store:
                 (artifact_id, job_id, kind, object_key, original_name, size_bytes, media_type),
             ).fetchone()
 
+    def _insert_artifacts(self, conn: psycopg.Connection, rows: list[dict[str, Any]]) -> None:
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO artifacts (id, job_id, kind, object_key, original_name, size_bytes, media_type)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    uuid.uuid4(),
+                    row["job_id"],
+                    row["kind"],
+                    row["object_key"],
+                    row["original_name"],
+                    row["size_bytes"],
+                    row["media_type"],
+                ),
+            )
+
     def add_artifacts(self, rows: list[dict[str, Any]]) -> None:
         """Insert artifact metadata in one transaction.
 
@@ -228,22 +249,29 @@ class Store:
         if not rows:
             return
         with self.connect() as conn:
-            for row in rows:
-                conn.execute(
-                    """
-                    INSERT INTO artifacts (id, job_id, kind, object_key, original_name, size_bytes, media_type)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        uuid.uuid4(),
-                        row["job_id"],
-                        row["kind"],
-                        row["object_key"],
-                        row["original_name"],
-                        row["size_bytes"],
-                        row["media_type"],
-                    ),
-                )
+            self._insert_artifacts(conn, rows)
+
+    def add_output_artifacts(self, rows: list[dict[str, Any]]) -> bool:
+        """Insert a job's output metadata exactly once.
+
+        DBOS can replay a step after the metadata transaction committed but
+        before the step result was journaled. Object keys are deterministic, so
+        the replay only needs to avoid duplicate visible artifact rows.
+        """
+        if not rows:
+            return False
+        job_id = rows[0]["job_id"]
+        if any(row["job_id"] != job_id or row["kind"] != "output" for row in rows):
+            raise ValueError("output metadata must share one job and kind")
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM artifacts WHERE job_id = %s AND kind = 'output' LIMIT 1",
+                (job_id,),
+            ).fetchone()
+            if existing is not None:
+                return False
+            self._insert_artifacts(conn, rows)
+            return True
 
     def list_artifacts(self, job_id: uuid.UUID | str) -> list[dict[str, Any]]:
         with self.connect() as conn:

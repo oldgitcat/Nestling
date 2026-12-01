@@ -5,6 +5,8 @@ The runner protocol is Nestling's own convention, not a claimed Substrate API:
   GET /outputs/<name>, POST /cancel
 """
 
+from urllib.parse import quote
+
 import httpx
 
 
@@ -28,12 +30,18 @@ class RunnerClient:
     def prepare(
         self, *, instruction: str, model_base_url: str, model_id: str,
         timeout_seconds: int, traceparent: str | None = None,
+        max_output_files: int | None = None,
+        max_output_file_bytes: int | None = None,
     ) -> dict:
         body: dict = {
             "instruction": instruction,
             "model": {"base_url": model_base_url, "model": model_id},
             "timeout_seconds": timeout_seconds,
         }
+        if max_output_files is not None:
+            body["max_output_files"] = max_output_files
+        if max_output_file_bytes is not None:
+            body["max_output_file_bytes"] = max_output_file_bytes
         if traceparent is not None:
             body["traceparent"] = traceparent
         response = self._client.post("/run", json=body)
@@ -52,7 +60,7 @@ class RunnerClient:
         return _json(self._client.get("/status"))
 
     def output(self, name: str) -> bytes:
-        response = self._client.get(f"/outputs/{name}")
+        response = self._client.get(f"/outputs/{quote(name, safe='')}")
         if response.status_code != 200:
             raise RunnerError(f"output {name!r}: HTTP {response.status_code}")
         return response.content
