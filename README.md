@@ -17,8 +17,9 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 
 - Job über Web-UI oder JSON-API anlegen, optional Dateien hochladen.
 - **Eine MicroVM pro Job**, kein Container-Fallback.
-- goose mit OpenAI-kompatiblem Endpunkt über **agentgateway**; Modell fest
-  auf `google/gemini-2.5-flash-lite`.
+- goose mit OpenAI-kompatiblem Endpunkt über **agentgateway**; Provider und
+  Modell sind im `AgentgatewayModel` konfigurierbar (Beispiel:
+  OpenRouter/`google/gemini-2.5-flash-lite`).
 - Eingaben und Ergebnisse über einen HTTP-Tunnel in die VM und zurück; keine
   S3-/Postgres-/Kubernetes-Credentials in der Sandbox.
 - Egress aus der VM ausschließlich zu agentgateway. Kein direkter
@@ -78,7 +79,7 @@ POST /api/jobs
 | Dateien | RustFS (S3-kompatibel) |
 | Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
 | Agent | goose 1.60.2 |
-| Modellzugriff | agentgateway v1.7.0 → OpenRouter |
+| Modellzugriff | agentgateway v1.7.0; Provider/Modell konfigurierbar (Beispiel: OpenRouter) |
 | Logs | Loki 3.7.10 im Grafana-LGTM-Pod |
 | Traces | Tempo 3.1.1 im Grafana-LGTM-Pod und Jaeger 2.22 |
 | Metriken | Prometheus 3.16.0 im Grafana-LGTM-Pod |
@@ -159,7 +160,7 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_S3_ENDPOINT`, `NESTLING_S3_BUCKET` | RustFS/S3-Ziel |
 | `NESTLING_S3_ACCESS_KEY`, `NESTLING_S3_SECRET_KEY` | S3-Zugang (Secret) |
 | `NESTLING_MODEL_BASE_URL` | OpenAI-kompatibler Endpunkt (agentgateway) |
-| `NESTLING_MODEL_ID` | Modell-ID, aktuell `google/gemini-2.5-flash-lite` |
+| `NESTLING_MODEL_ID` | Client-Modell-ID; muss zu `AgentgatewayModel.match.model` passen |
 | `NESTLING_MODEL_CREDENTIAL_URI` | Nur für HTTPS-Credential-Injection |
 | `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-subagents` |
 | `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
@@ -210,7 +211,7 @@ einen bereits abgesicherten internen Zugang.
   werden abgewiesen; Requests ohne Browser-Metadaten von CLI-Clients bleiben
   möglich.
 - Die MicroVM erhält keine Storage-, DB- oder Kubernetes-Credentials.
-- Der OpenRouter-Key liegt nur im Secret
+- Der Provider-Key (im Beispiel OpenRouter) liegt nur im Secret
   `agentgateway-system/openrouter-api-key`.
 - Die Sandbox erreicht ausschließlich agentgateway.
 - Grafana (`admin`/`admin`), Loki und die übrigen Observability-Dienste sind
@@ -264,8 +265,10 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 
 ## Bekannte Einschränkungen
 
-- Modell fest auf `google/gemini-2.5-flash-lite`; ein anderes Modell braucht
-  ein weiteres `AgentgatewayModel` und `NESTLING_MODEL_ID`.
+- Modell/Provider sind Deployment-Konfiguration: Das Beispiel nutzt
+  OpenRouter mit `google/gemini-2.5-flash-lite`. Ein anderes Modell oder ein
+  anderer Provider braucht ein passendes `AgentgatewayModel` und
+  `NESTLING_MODEL_ID`; der App-Code bleibt provider-agnostisch.
 - agentgateway muss laufen; ohne Gateway schlagen Jobs fehl.
 - Genau eine App-Replica, weil der Cleanup-Reaper nicht doppelt laufen darf.
   Mehr Replicas brauchen Leader-Election oder einen separaten Reaper.

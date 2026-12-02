@@ -100,21 +100,15 @@ def load_config() -> Config:
         s3_access_key=_env("NESTLING_S3_ACCESS_KEY"),
         s3_secret_key=_env("NESTLING_S3_SECRET_KEY"),
         atespace=_env("NESTLING_ATESPACE", "nestling"),
-        runner_template=_env("NESTLING_RUNNER_TEMPLATE", "nestling-runner"),
-        runner_image=_env(
-            "NESTLING_RUNNER_IMAGE",
-            "localhost:5001/nestling-runner@sha256:a1f3cc0d473c0d42b492fcc2438584f9a8f08fcb1a02d7daf04c8c85424a5008",
-        ),
+        runner_template=_env("NESTLING_RUNNER_TEMPLATE"),
+        runner_image=_env("NESTLING_RUNNER_IMAGE"),
         kubectl_ate=_env("NESTLING_KUBECTL_ATE", "kubectl-ate"),
         kubeconfig=_env("NESTLING_KUBECONFIG", ""),
         substrate_namespace=_env("NESTLING_SUBSTRATE_NAMESPACE", "ate-system"),
         proxy_port_range=(_env_int("NESTLING_PROXY_PORT_MIN", 18000), _env_int("NESTLING_PROXY_PORT_MAX", 19000)),
-        model_base_url=_env("NESTLING_MODEL_BASE_URL", "https://openrouter.ai/api/v1"),
-        model_id=_env("NESTLING_MODEL_ID", "google/gemini-2.5-flash-lite"),
-        model_credential_uri=_env(
-            "NESTLING_MODEL_CREDENTIAL_URI",
-            "ate-secret://k8s.io/default/nestling/openrouter-api-key/api-key",
-        ),
+        model_base_url=_env("NESTLING_MODEL_BASE_URL"),
+        model_id=_env("NESTLING_MODEL_ID"),
+        model_credential_uri=_env("NESTLING_MODEL_CREDENTIAL_URI", ""),
         loki_url=_env("NESTLING_LOKI_URL", ""),
         job_timeout_seconds=_env_int("NESTLING_JOB_TIMEOUT_SECONDS", 900),
         max_input_files=_env_int("NESTLING_MAX_INPUT_FILES", 10),
@@ -150,6 +144,10 @@ def _validate(cfg: Config) -> None:
             raise ValueError(f"{name} must be positive")
     if cfg.max_input_file_bytes > cfg.max_input_total_bytes:
         raise ValueError("per-file limit must not exceed the total input limit")
+    if not cfg.runner_template:
+        raise ValueError("NESTLING_RUNNER_TEMPLATE is required")
+    if not cfg.runner_image:
+        raise ValueError("NESTLING_RUNNER_IMAGE is required")
     if not cfg.model_id:
         raise ValueError("NESTLING_MODEL_ID is required")
     cfg.model_host  # validates the URL scheme early

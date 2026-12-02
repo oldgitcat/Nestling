@@ -1,5 +1,7 @@
-# The single model Nestling uses. The model id is pinned: the sandbox asks for
-# exactly this name and agentgateway forwards the request to OpenRouter.
+# OpenRouter example. Nestling itself only requires an OpenAI-compatible
+# endpoint via agentgateway; the provider, model and auth secret below are
+# deployment configuration. Replace them for another provider (see
+# docs/OPERATIONS.md, "Anderer Modellanbieter").
 #
 # The API key lives in Secret `agentgateway-system/openrouter-api-key`
 # (key `api-key`, value without a `Bearer ` prefix). Create it directly:

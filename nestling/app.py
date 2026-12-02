@@ -573,6 +573,3 @@ def _reconcile_loop(svc: Services, stop: threading.Event) -> None:
     finally:
         if lock_conn is not None:
             svc.store.release_reaper_lock(lock_conn)
-
-
-app = create_app()

@@ -56,7 +56,7 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | PostgreSQL | 17 (alpine) |
 | RustFS | 1.0.3 |
 | App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
-| Modellendpunkt | agentgateway v1.7.0 → OpenRouter, `google/gemini-2.5-flash-lite` (fest) |
+| Modellendpunkt | agentgateway v1.7.0; Beispiel OpenRouter, Modell/Provider im `AgentgatewayModel` konfigurierbar |
 | agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
 | Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Tempo 3.1.1, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod) |
 
@@ -162,9 +162,12 @@ MicroVM (goose) ──HTTP──▶ atenet-egress ──▶ agentgateway-proxy:8
                           Secret openrouter-api-key (nur hier)
 ```
 
-- Das Modell ist **fest** verdrahtet: `AgentgatewayModel`
+- Im **Beispiel** ist das Modell fest verdrahtet: `AgentgatewayModel`
   `gemini-2-5-flash-lite` bedient genau `google/gemini-2.5-flash-lite`.
   Ein anderer Modellname in der Anfrage wird mit `model_not_found` abgelehnt.
+  Ein anderer Provider oder ein anderes Modell braucht ein neues
+  `AgentgatewayModel` und den passenden `NESTLING_MODEL_ID`; der App-Code
+  bleibt unverändert. Siehe „Anderer Modellanbieter“ unten.
 - Der Schlüssel wird von agentgateway als `Authorization: Bearer …` eingesetzt.
   Der Sandbox sendet nur den Platzhalter; weder App noch MicroVM kennen den Key.
 - Die Egress-Policy des Actors ist eine reine `http`-Regel auf
@@ -197,6 +200,27 @@ Prüfen:
 kubectl -n agentgateway-system get gateway,agentgatewaymodel
 kubectl -n agentgateway-system get agentgatewaymodel -o jsonpath='{.items[0].status.parents[0].conditions}' 
 ```
+
+### Anderer Modellanbieter
+
+Nestling ist **nicht auf OpenRouter festgelegt**. Die App sendet einen
+OpenAI-kompatiblen Chat-Request an agentgateway; `NESTLING_MODEL_ID` ist die
+Client-Modell-ID. Der Provider lebt ausschließlich im `AgentgatewayModel`:
+
+- `spec.provider` auf den gewünschten Provider setzen (z. B. `OpenAI`,
+  `Anthropic`, `Gemini`, `Ollama`, `Custom`).
+- `spec.match.model` auf die neue Client-Modell-ID setzen und denselben Wert
+  in `NESTLING_MODEL_ID` eintragen.
+- `spec.policies.auth.secretRef` auf das neue Provider-Secret zeigen lassen
+  (oder bei lokalen bzw. unauthentifizierten Endpunkten weglassen).
+- Für OpenAI-kompatible Endpunkte `spec.baseURL` setzen; für native Provider
+  die provider-spezifischen Felder (`anthropic`, `azure`, `bedrock`, ...)
+  verwenden.
+
+`NESTLING_MODEL_BASE_URL` bleibt der agentgateway-Service. Die Egress-Policy
+der Sandbox bleibt ebenfalls unverändert: Nur agentgateway spricht mit dem
+Provider. Das Beispiel in `deploy/agentgateway/10-openrouter.yaml` ist bewusst
+OpenRouter-spezifisch; App, Sandbox und Egress-Regel sind es nicht.
 
 ### Fallback: Endpunkt ohne agentgateway
 
@@ -611,12 +635,14 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
 
 - **agentgateway muss laufen**: ohne Gateway (oder mit abweichendem Modellnamen)
   schlagen Jobs fehl; die Sandbox hat keinen direkten Weg zu OpenRouter mehr.
-- **Modell ist fest**: `AgentgatewayModel` bedient nur
-  `google/gemini-2.5-flash-lite`. Ein anderes Modell braucht ein weiteres
-  `AgentgatewayModel` und `NESTLING_MODEL_ID`.
-- **Secret nur im Gateway-Namespace**: `openrouter-api-key` liegt in
-  `agentgateway-system`; für den `https`-Fallback (Credential-Injection) muss
-  es zusätzlich in `nestling` liegen.
+- **Modell ist im Beispiel fest**: Das ausgelieferte `AgentgatewayModel`
+  bedient nur `google/gemini-2.5-flash-lite`. Ein anderes Modell oder ein
+  anderer Provider braucht ein neues `AgentgatewayModel` und den passenden
+  `NESTLING_MODEL_ID`; die App bleibt provider-agnostisch.
+- **Provider-Secret nur im Gateway-Namespace**: Im Beispiel liegt
+  `openrouter-api-key` in `agentgateway-system`; bei einem anderen Provider
+  entsprechendes Secret dort anlegen. Für den `https`-Fallback
+  (Credential-Injection) muss es zusätzlich in `nestling` liegen.
 - **Jaeger nicht als Grafana-Datasource**: Jaeger 2.22 bietet die
   Legacy-Query-API nicht mehr, die Grafanas Jaeger-Datasource erwartet. Die
   Grafana-Trace-Ansicht nutzt deshalb Tempo. Jaeger enthält dieselben Traces
@@ -636,7 +662,8 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   braucht nur agentgateway.
 - **Tool-Calling nötig**: goose nutzt die Developer-Extension; Modelle ohne
   Function-Calling funktionieren nicht.
-- **Internet nötig**: agentgateway spricht TLS mit openrouter.ai.
+- **Internet nötig**: agentgateway spricht TLS mit dem konfigurierten
+  Provider (im Beispiel openrouter.ai).
 - **Zwei Jobs gleichzeitig** (Queue-Concurrency 2, konfigurierbar), eine
   App-Replica. Weitere Jobs warten in der Queue; die UI zeigt die letzten 200.
 - **Keine automatische Wiederholung** fehlgeschlagener Agentenläufe.
