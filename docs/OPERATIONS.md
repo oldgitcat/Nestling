@@ -224,7 +224,7 @@ kubectl apply -k deploy/observability
 - `nestling-rules.yml` – Alert-Regeln für Queue-Alter, Cleanup-Fehler und
   Failure-Bursts.
 - Die Service-Namen `grafana`, `loki`, `tempo` und `prometheus` bleiben als
-  Aliase erhalten. Die App pusht Live-Logs weiterhin an `loki:3100`, und die
+  Aliase erhalten. Die App pusht das Transkript weiterhin an `loki:3100`, und die
   Port-Forwards aus der README funktionieren unverändert.
 
 Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
@@ -345,33 +345,38 @@ wenn Goose sie nicht selbst dort ausgibt. LLM-Aufrufe des Subagents laufen
 über denselben `traceparent` und erscheinen als `agentgateway`-Spans im
 selben Job-Trace, sind aber nicht dem Subagent-Span zugeordnet.
 
-#### Live-Logs in Loki
+#### Live-Transkript in der GUI, Archiv in Loki
 
 Der Runner schreibt das goose-Transkript als `stream-json` nach
 `/workspace/tmp/goose.jsonl` (plus `goose.err`). Der Workflow zieht neue Bytes
-über denselben Runner-Tunnel und schiebt sie live nach Loki. Die Sandbox
-bekommt **keinen** Loki-Zugang; die App ist der einzige Absender.
+über denselben Runner-Tunnel und schiebt sie nach Loki. Die Sandbox bekommt
+**keinen** Loki-Zugang; die App ist der einzige Absender.
 
-Der LGTM-Pod ist bereits Teil von `deploy/observability`; ein separates
-Loki-Deployment gibt es nicht mehr. Prüfen:
+Die **Job-Detailseite** zeigt das Transkript live:
 
-```sh
-kubectl -n telemetry rollout status deploy/otel-lgtm
-```
+- Die Karte **Goose-Transkript** pollt alle 1,5 s
+  `/api/jobs/<job-id>/transcript`.
+- Der Endpunkt liest die letzten 500 Zeilen aus Loki und liefert sie
+  chronologisch. Der Browser spricht nie direkt mit Loki.
+- Jeder Job hat seinen eigenen Stream. Bei mehreren gleichzeitigen Jobs
+  (Konkurrenz 2) öffnest du einfach mehrere Job-Seiten; sie vermischen sich
+  nicht.
+- Nach dem Terminal-Status lädt die Seite einmal neu und zeigt das
+  vollständige Transkript aus Loki.
 
-`NESTLING_LOKI_URL` steht bereits in `deploy/core/42-configmap.yaml`. Leer lassen
-deaktiviert den Relay. Nach dem Rollout der App:
+Grafana bleibt das **Archiv**, nicht die primäre Live-Ansicht:
 
 - Dashboard **Nestling Logs** öffnen, Job-ID eintragen (oder `.*` für alle).
-- Auto-Refresh steht auf 1 s (`GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s`);
-  Loki zeigt neue Zeilen mit kurzer Verzögerung. Das Dashboard **pollt**
-  weiterhin. Für echtes Streaming: **Explore → Loki**, Query
-  `{app="nestling", job_id="<id>"}` eingeben und **Live** einschalten.
-  Grafana Live nutzt dann einen WebSocket statt Refresh.
+- Auto-Refresh steht auf 30 s; für echtes Streaming kann in
+  **Explore → Loki** die Query `{app="nestling", job_id="<id>"}` mit
+  **Live** geöffnet werden.
 - Die Panels filtern `{app="nestling", stream="goose"}` bzw.
   `{app="nestling", stream="err"}`.
-- `--debug` für vollständige Tool-Responses ist optional und wird im
-  ActorTemplate über `NESTLING_GOOSE_DEBUG=1` gesetzt. Standard ist aus.
+
+`NESTLING_LOKI_URL` steht bereits in `deploy/core/42-configmap.yaml`. Leer lassen
+deaktiviert Relay, GUI-Transkript und Grafana-Archiv. `--debug` für
+vollständige Tool-Responses ist optional und wird im ActorTemplate über
+`NESTLING_GOOSE_DEBUG=1` gesetzt. Standard ist aus.
 
 Das Transkript enthält Prompts, Tool-Argumente und Tool-Ergebnisse. Loki ist
 unauthentifiziert und nur im Cluster erreichbar; die Daten nicht nach außen
@@ -408,14 +413,14 @@ kubectl -n nestling port-forward svc/nestling-app 8080:8080
 ```
 
 UI: <http://127.0.0.1:8080> — Auftrag eintippen, optional Dateien anhängen.
-Jeder Job in der Liste und auf der Detailseite hat einen **Live-Logs/Logs**-Button
-und einen **Trace**-Button. Der Logs-Button öffnet das Grafana-Dashboard
-`Nestling Logs` mit `var-job_id=<job-id>` und 1-s-Refresh; der Trace-Button
-öffnet das Dashboard `Nestling Trace` mit `var-trace_id=<trace-id>` über die
-deterministische Job-Trace-ID. Voraussetzung ist der Grafana-Port-Forward; die
-Basis-URL kommt aus `NESTLING_GRAFANA_URL`. Grafana erlaubt anonymes Lesen,
-damit die Links ohne Login funktionieren; Änderungen brauchen weiterhin
-`admin`/`admin`.
+Das **Goose-Transkript** steht live auf der Job-Detailseite; mehrere Jobs
+haben jeweils ihren eigenen Stream. Der **Grafana-Logs**-Button öffnet das
+Archiv `Nestling Logs` mit `var-job_id=<job-id>` und 30-s-Refresh. Der
+**Trace**-Button öffnet das Dashboard `Nestling Trace` mit
+`var-trace_id=<trace-id>` über die deterministische Job-Trace-ID.
+Voraussetzung ist der Grafana-Port-Forward; die Basis-URL kommt aus
+`NESTLING_GRAFANA_URL`. Grafana erlaubt anonymes Lesen, damit die Links ohne
+Login funktionieren; Änderungen brauchen weiterhin `admin`/`admin`.
 
 API:
 
@@ -552,7 +557,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **81 passed** (plus 15 Subtests). Abgedeckt:
+Ergebnis (letzter Lauf): **83 passed** (plus 15 Subtests). Abgedeckt:
 Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
 Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
 erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`
@@ -619,6 +624,6 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
 - **Timeout-Live-Test** bei 900 s nicht abgewartet; durch automatisierten
   Test mit 2 s Limit abgedeckt.
 - **Echter Worker-Crash** während eines Laufs wurde nicht ausgeführt.
-- **Live-Logs sind best-effort**: Bei einem Loki-Ausfall läuft der Job weiter,
+- **Transkript-Relay ist best-effort**: Bei einem Loki-Ausfall läuft der Job weiter,
   die App versucht den Relay nach einem Backoff erneut. Logs, die vor dem
   Löschen des Actors nicht übertragen wurden, sind verloren.

@@ -117,9 +117,10 @@ Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 ### Oberfläche
 
 - **Neuer Auftrag:** Textfeld und optional Dateien.
-- **Jobliste:** Status, Logs- und Trace-Link pro Job.
-- **Jobdetails:** Eingaben, finale Antwort, Ergebnisdateien, Abbruch.
-- **Live-Logs:** öffnet das Grafana-Dashboard `Nestling Logs` mit der Job-ID.
+- **Jobliste:** Status, Grafana- und Trace-Link pro Job.
+- **Jobdetails:** Live-Transkript, Eingaben, finale Antwort, Ergebnisdateien, Abbruch.
+- **Live-Transkript:** direkt auf der Job-Seite, pro Job ein eigener Stream.
+- **Grafana-Logs:** öffnet das archivierte Transkript (7 Tage) in Grafana.
 - **Trace:** öffnet den Job-Trace im Grafana-Dashboard `Nestling Trace`.
 
 ### API
@@ -139,6 +140,7 @@ Weitere Endpunkte:
 | `GET` | `/api/jobs` | Jobs auflisten (`q`, `status`, `limit`, `offset`; max. 200) |
 | `POST` | `/api/jobs` | Job anlegen |
 | `GET` | `/api/jobs/{id}` | Jobdetails und Artefakte |
+| `GET` | `/api/jobs/{id}/transcript` | Letzte 500 Transkript-Zeilen aus Loki |
 | `POST` | `/api/jobs/{id}/cancel` | Abbruch anfordern |
 | `GET` | `/api/jobs/{id}/artifacts/{artifact_id}` | Artefakt herunterladen |
 | `GET` | `/healthz` | Liveness |
@@ -163,7 +165,7 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
 | `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
-| `NESTLING_LOKI_URL` | Loki-Push für Live-Logs; leer deaktiviert |
+| `NESTLING_LOKI_URL` | Loki-Push für das Transkript-Archiv; leer deaktiviert |
 | `NESTLING_JOB_RETENTION_DAYS` | Aufbewahrung terminaler Jobs und Artefakte; `0` deaktiviert |
 | `NESTLING_GRAFANA_URL` | Browser-URL für Logs- und Trace-Buttons |
 | `NESTLING_OTLP_TRACES_URL` | OTLP-Endpunkt des Collectors |
@@ -190,7 +192,7 @@ Grafana-Dashboards:
 - **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler.
 - **Nestling Jobs:** Job-Traces in Tempo.
 - **Nestling Trace:** einzelner Job-Trace per Trace-ID.
-- **Nestling Logs:** goose-Transkript und stderr, 1-s-Refresh.
+- **Nestling Logs:** archiviertes goose-Transkript und stderr, 30-s-Refresh.
 
 Alle Traces laufen über den OTel-Collector und werden nach **Jaeger und
 Tempo** exportiert. Grafana und die Job-Seite nutzen Tempo, weil Jaeger 2.22
@@ -232,7 +234,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **81 passed** (plus 15 Subtests). Abgedeckt sind unter
+Aktueller Stand: **83 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.

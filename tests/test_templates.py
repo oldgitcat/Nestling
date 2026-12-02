@@ -79,6 +79,39 @@ def test_index_does_not_reload_the_whole_page_during_editing():
     assert "running || dirty || editing" in html
 
 
+def test_job_page_has_a_live_transcript_panel():
+    job = {
+        "id": "job-1",
+        "instruction": "test",
+        "status": "running",
+        "created_at": datetime.now(timezone.utc),
+        "started_at": None,
+        "ended_at": None,
+        "timeout_seconds": 900,
+        "model_id": "test-model",
+        "runtime_ref": None,
+        "error": None,
+        "error_code": None,
+        "final_answer": None,
+    }
+    html = TEMPLATES.get_template("job.html").render(
+        job=job,
+        inputs=[],
+        outputs=[],
+        terminal=False,
+        cancellable=True,
+        active=True,
+        logs_url=None,
+        trace_url=None,
+        trace_id="a" * 32,
+    )
+    assert 'id="transcript"' in html
+    assert 'id="transcript-state"' in html
+    assert "/api/jobs/" in html
+    assert "setInterval(loadTranscript" in html
+    assert 'http-equiv="refresh"' not in html
+
+
 def test_cross_site_browser_mutations_are_rejected():
     assert is_cross_site_request(_request({"host": "127.0.0.1:8080"})) is False
     assert is_cross_site_request(

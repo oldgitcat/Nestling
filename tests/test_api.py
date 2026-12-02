@@ -333,6 +333,10 @@ def test_ui_pages_render(client):
     assert detail.status_code == 200
     assert "<script>alert(1)</script>" not in detail.text
     assert "&lt;script&gt;" in detail.text
+    assert 'id="transcript"' in detail.text
+    transcript = client.get(f"/api/jobs/{job['id']}/transcript")
+    assert transcript.status_code == 200
+    assert transcript.json()["lines"] == []
 
 
 @requires_pg

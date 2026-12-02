@@ -239,6 +239,26 @@ pre.text {
   background: var(--surface-soft);
   font-size: .85rem;
 }
+.transcript-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.transcript-head h2 { margin-bottom: .35rem; }
+.transcript-state { color: var(--muted); font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.transcript-help { margin: 0 0 .6rem; color: var(--muted); font-size: .8rem; }
+.transcript {
+  max-height: 32rem;
+  overflow: auto;
+  padding: .7rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .78rem;
+  line-height: 1.55;
+}
+.transcript-line { padding: .12rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript-line .role { margin-right: .45rem; color: var(--muted); font-weight: 700; }
+.transcript-line.tool { color: var(--accent-strong); }
+.transcript-line.error { color: var(--danger); }
+.transcript-empty { color: var(--muted); font-size: .84rem; }
 .file-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
 .file-list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
 .file-list .size { color: var(--muted); font-size: .78rem; white-space: nowrap; }

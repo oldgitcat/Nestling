@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Nestling — {{ job.id }}{% endblock %}
-{% block head %}{% if active %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% endblock %}
 {% block content %}
 <section class="card">
   <div class="job-header">
@@ -9,9 +9,9 @@
       <h1 class="mono">{{ job.id }}</h1>
     </div>
     <div class="actions">
-      <span class="status status-{{ job.status }}">{{ job.status }}</span>
+      <span id="job-status" class="status status-{{ job.status }}">{{ job.status }}</span>
       {% if logs_url %}
-      <a class="button secondary" href="{{ logs_url }}" target="_blank" rel="noopener">Logs</a>
+      <a class="button secondary" href="{{ logs_url }}" target="_blank" rel="noopener">Grafana-Logs</a>
       {% endif %}
       {% if trace_url %}
       <a class="button secondary" href="{{ trace_url }}" target="_blank" rel="noopener">Trace</a>
@@ -43,6 +43,15 @@
 <section class="card">
   <h2>Auftrag</h2>
   <pre class="text">{{ job.instruction }}</pre>
+</section>
+
+<section class="card">
+  <div class="transcript-head">
+    <h2>Goose-Transkript</h2>
+    <span id="transcript-state" class="transcript-state">…</span>
+  </div>
+  <p class="transcript-help">Live aus diesem Job. Das Transkript bleibt 7 Tage in Loki; „Grafana-Logs“ öffnet den archivierten Verlauf.</p>
+  <div id="transcript" class="transcript" aria-label="Goose-Transkript"></div>
 </section>
 
 <div class="form-grid">
@@ -79,4 +88,140 @@
   <h2>Finale Antwort</h2>
   {% if job.final_answer %}<pre class="text">{{ job.final_answer }}</pre>{% else %}<p class="empty">Noch keine Antwort.</p>{% endif %}
 </section>
+
+<script>
+  const jobId = {{ job.id|string|tojson }};
+  const jobActive = {{ active|tojson }};
+  const transcript = document.getElementById('transcript');
+  const transcriptState = document.getElementById('transcript-state');
+  const statusBadge = document.getElementById('job-status');
+  let firstTranscriptLoad = true;
+  let transcriptLoading = false;
+
+  function stringValue(value) {
+    return typeof value === 'string' ? value : '';
+  }
+
+  function truncate(value, max = 600) {
+    return value.length > max ? value.slice(0, max) + '…' : value;
+  }
+
+  function renderTranscriptEntry(entry) {
+    const row = document.createElement('div');
+    row.className = 'transcript-line';
+    if (entry.stream === 'err') row.classList.add('error');
+
+    let event;
+    try {
+      event = JSON.parse(entry.line);
+    } catch (error) {
+      row.textContent = entry.line;
+      return row;
+    }
+    if (!event || typeof event !== 'object') {
+      row.textContent = entry.line;
+      return row;
+    }
+
+    if (event.type === 'message' && event.message) {
+      const message = event.message;
+      const role = stringValue(message.role) || 'message';
+      const parts = Array.isArray(message.content) ? message.content : [];
+      const text = [];
+      for (const part of parts) {
+        if (!part || typeof part !== 'object') continue;
+        if (part.type === 'text' && part.text) {
+          text.push(stringValue(part.text));
+        } else if (part.type === 'toolRequest' && part.toolCall && part.toolCall.value) {
+          const value = part.toolCall.value;
+          const args = value.arguments === undefined ? '' : ' ' + truncate(JSON.stringify(value.arguments));
+          text.push(`→ ${stringValue(value.name) || 'tool'}${args}`);
+        } else if (part.type === 'toolResponse' && part.toolResult) {
+          const result = part.toolResult;
+          const value = result.value && typeof result.value === 'object' ? result.value : {};
+          const content = Array.isArray(value.content)
+            ? value.content.map((item) => stringValue(item && item.text)).filter(Boolean).join(' ')
+            : '';
+          text.push(`← ${stringValue(result.status) || 'result'}${content ? ': ' + truncate(content) : ''}`);
+        } else if (part.type === 'systemNotification' && part.msg) {
+          text.push(`• ${stringValue(part.msg)}`);
+        }
+      }
+      const roleLabel = document.createElement('span');
+      roleLabel.className = 'role';
+      roleLabel.textContent = role + ':';
+      row.appendChild(roleLabel);
+      row.appendChild(document.createTextNode(text.length ? text.join(' ') : '(leer)'));
+      if (role === 'tool' || role === 'user') row.classList.add('tool');
+      return row;
+    }
+
+    if (event.type === 'complete') {
+      row.textContent = `✓ complete · tokens: ${event.total_tokens ?? '?'} (in ${event.input_tokens ?? '?'}, out ${event.output_tokens ?? '?'})`;
+      return row;
+    }
+
+    if (event.type === 'error') {
+      row.classList.add('error');
+      row.textContent = `✗ ${stringValue(event.message) || 'error'}`;
+      return row;
+    }
+
+    row.textContent = entry.line;
+    return row;
+  }
+
+  function nearBottom(element) {
+    return element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+  }
+
+  async function loadTranscript() {
+    if (!transcript || transcriptLoading) return;
+    const stick = firstTranscriptLoad || nearBottom(transcript);
+    transcriptLoading = true;
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/transcript`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      const lines = Array.isArray(data.lines) ? data.lines : [];
+      transcript.replaceChildren(...lines.map(renderTranscriptEntry));
+      if (!lines.length) {
+        const empty = document.createElement('div');
+        empty.className = 'transcript-empty';
+        empty.textContent = jobActive ? 'Warte auf das erste Transkript-Ereignis …' : 'Kein Transkript gespeichert.';
+        transcript.appendChild(empty);
+      }
+      if (transcriptState) transcriptState.textContent = jobActive ? 'live' : 'gespeichert';
+      if (stick) transcript.scrollTop = transcript.scrollHeight;
+      firstTranscriptLoad = false;
+    } catch (error) {
+      if (transcriptState) transcriptState.textContent = 'nicht verfügbar';
+    } finally {
+      transcriptLoading = false;
+    }
+  }
+
+  async function pollStatus() {
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (statusBadge && data.status) {
+        statusBadge.textContent = data.status;
+        statusBadge.className = `status status-${data.status}`;
+      }
+      if (jobActive && data.status && ['succeeded', 'failed', 'cancelled'].includes(data.status)) {
+        window.location.reload();
+      }
+    } catch (error) {
+      // The next tick retries.
+    }
+  }
+
+  loadTranscript();
+  if (jobActive) {
+    setInterval(loadTranscript, 1500);
+    setInterval(pollStatus, 2000);
+  }
+</script>
 {% endblock %}

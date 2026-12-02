@@ -170,9 +170,6 @@ spec:
               value: "true"
             - name: GF_PLUGINS_PREINSTALL_AUTO_UPDATE
               value: "false"
-            # The Nestling Logs dashboard polls once per second.
-            - name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL
-              value: 1s
             # Loki would otherwise grow without bound. 7 days matches the
             # previous standalone Loki setup; the compactor deletes old blocks
             # from the filesystem store.

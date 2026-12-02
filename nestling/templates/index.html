@@ -63,7 +63,7 @@
           <td data-label="Links">
             {% set logs_url = logs_url_for(job.id) %}
             {% set trace_url = trace_url_for(job.id) %}
-            {% if logs_url %}<a href="{{ logs_url }}" target="_blank" rel="noopener">{{ "Live-Logs" if job.status in ("queued", "starting", "running", "publishing") else "Logs" }}</a>{% endif %}
+            {% if logs_url %}<a href="{{ logs_url }}" target="_blank" rel="noopener">Grafana</a>{% endif %}
             {% if logs_url and trace_url %} · {% endif %}
             {% if trace_url %}<a href="{{ trace_url }}" target="_blank" rel="noopener">Trace</a>{% endif %}
             {% if not logs_url and not trace_url %}—{% endif %}

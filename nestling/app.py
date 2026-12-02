@@ -205,11 +205,10 @@ def create_app(services: Services | None = None) -> FastAPI:
         query = urlencode(
             {
                 "var-job_id": str(job_id),
-                # The job id filter narrows this to one transcript; the wider
-                # range also covers logs of already finished jobs (7d retention).
+                # The job id filter narrows this to one archived transcript;
+                # the range covers the 7-day Loki retention.
                 "from": "now-7d",
                 "to": "now",
-                "refresh": "1s",
             }
         )
         base = config.grafana_url.rstrip("/")
@@ -414,6 +413,12 @@ def create_app(services: Services | None = None) -> FastAPI:
         payload = _public(job)
         payload["artifacts"] = [_public_artifact(a) for a in svc.store.list_artifacts(job["id"])]
         return payload
+
+    @app.get("/api/jobs/{job_id}/transcript")
+    def api_transcript(job_id: str):
+        job = job_or_404(job_id)
+        lines = svc.loki.query_job(str(job["id"])) if svc.loki else []
+        return {"lines": lines}
 
     @app.post("/api/jobs/{job_id}/cancel")
     def api_cancel(job_id: str):

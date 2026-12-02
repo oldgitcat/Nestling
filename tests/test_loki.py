@@ -24,6 +24,30 @@ class _Client:
         self.closed = True
 
 
+class _QueryResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class _QueryClient:
+    def __init__(self, payload):
+        self.payload = payload
+        self.get_calls = []
+
+    def get(self, url, params):
+        self.get_calls.append((url, params))
+        return _QueryResponse(self.payload)
+
+    def close(self):
+        return None
+
+
 def test_labels_for_stream_events():
     message = json.dumps(
         {"type": "message", "message": {"role": "assistant", "content": []}}
@@ -57,10 +81,32 @@ def test_push_groups_lines_by_event_and_role():
     assert all(s["stream"]["stream"] == "goose" for s in payload["streams"])
 
 
+def test_query_job_returns_latest_lines_oldest_first():
+    payload = {"data": {"result": [
+        {"stream": {"stream": "goose", "event": "message", "role": "assistant"},
+         "values": [["300", "three"], ["100", "one"]]},
+        {"stream": {"stream": "err", "event": "raw"},
+         "values": [["200", "two"]]},
+    ]}}
+    pusher = LokiPusher("http://loki:3100")
+    client = _QueryClient(payload)
+    pusher._client = client
+
+    rows = pusher.query_job("job-1", limit=10)
+
+    assert [row["line"] for row in rows] == ["one", "two", "three"]
+    assert rows[0]["stream"] == "goose"
+    url, params = client.get_calls[0]
+    assert url.endswith("/loki/api/v1/query_range")
+    assert params["query"] == '{job_id="job-1"}'
+    assert params["direction"] == "backward"
+
+
 def test_disabled_pusher_is_a_noop():
     pusher = LokiPusher("")
     assert pusher.enabled is False
     assert pusher.push(job_id="job-1", stream="goose", data=b"line\n") is True
+    assert pusher.query_job("job-1") == []
 
 
 def test_failed_push_keeps_the_offset_for_retry():

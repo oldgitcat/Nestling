@@ -1,5 +1,6 @@
 {
   "annotations": { "list": [] },
+  "description": "Archived goose transcript (7 days). The live view is on the Nestling job detail page.",
   "editable": true,
   "graphTooltip": 0,
   "id": null,
@@ -27,7 +28,7 @@
           "refId": "A"
         }
       ],
-      "title": "goose transcript (live)",
+      "title": "goose transcript (archived)",
       "type": "logs"
     },
     {
@@ -57,7 +58,7 @@
       "type": "logs"
     }
   ],
-  "refresh": "1s",
+  "refresh": "30s",
   "schemaVersion": 41,
   "tags": ["nestling", "logs"],
   "templating": {

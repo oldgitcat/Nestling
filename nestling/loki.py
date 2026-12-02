@@ -56,6 +56,44 @@ class LokiPusher:
         if self._client is not None:
             self._client.close()
 
+    def query_job(self, job_id: str, limit: int = 500) -> list[dict]:
+        """Return the latest transcript entries for a job, oldest first."""
+        if not self.enabled or self._client is None:
+            return []
+        now = time.time_ns()
+        params = {
+            "query": f'{{job_id="{job_id}"}}',
+            "start": str(now - 7 * 24 * 3600 * 10**9),
+            "end": str(now),
+            "limit": str(max(1, min(limit, 1000))),
+            "direction": "backward",
+        }
+        try:
+            response = self._client.get(f"{self.base_url}/loki/api/v1/query_range", params=params)
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            log.warning("Loki query failed (%s)", type(exc).__name__)
+            return []
+
+        rows = []
+        for stream in payload.get("data", {}).get("result", []):
+            labels = stream.get("stream", {})
+            for timestamp, line in stream.get("values", []):
+                try:
+                    ts = int(timestamp)
+                except (TypeError, ValueError):
+                    continue
+                rows.append({
+                    "ts": ts,
+                    "stream": labels.get("stream", ""),
+                    "event": labels.get("event", ""),
+                    "role": labels.get("role", ""),
+                    "line": line,
+                })
+        rows.sort(key=lambda row: row["ts"])
+        return rows[-limit:]
+
     def push(self, *, job_id: str, stream: str, data: bytes) -> bool:
         """Return True only if every line was accepted by Loki."""
         if not self.enabled or not data:
