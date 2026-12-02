@@ -398,7 +398,7 @@ helm pull oci://cr.agentgateway.dev/charts/agentgateway \
 Die Image-Referenzen der Charts prüfen und ggf. weitere Images spiegeln:
 
 ```sh
-helm template agentgateway "$BUNDLE/charts/agentgateway-1.7.0.tgz" \
+helm template agentgateway "$BUNDLE/charts/agentgateway-v1.7.0.tgz" \
   -n agentgateway-system | grep -E 'image:'
 ```
 
@@ -511,6 +511,11 @@ docker inspect --format='{{index .RepoDigests 0}}' "$REGISTRY/nestling/nestling-
   `$REGISTRY/library/postgres` usw.). Für `cr.agentgateway.dev` ist das wegen
   der abweichenden Pfade in Substrate und Nestling fehleranfällig; patch die
   Manifeste lieber direkt.
+- Bei **kind** ersetzt `atelet` `localhost:<port>` fest durch
+  `kind-registry:5000`. Verwende deshalb entweder die Standard-kind-Registry
+  (`localhost:5001`, Container `kind-registry`) oder einen echten DNS-Namen
+  wie `registry.airgap.local`. Ein beliebiger Port wie `localhost:5002`
+  funktioniert für Actor-Images nicht.
 
 ## 6. Manifeste anpassen
 
@@ -525,8 +530,13 @@ export REGISTRY=registry.airgap.local
 mkdir -p "$NESTLING" "$SUBSTRATE"
 tar -xzf "$BUNDLE/nestling-src.tar.gz" -C "$NESTLING"
 tar -xzf "$BUNDLE/substrate-src.tar.gz" -C "$SUBSTRATE"
+mkdir -p "$SUBSTRATE/bin"
 cp -a "$BUNDLE/microvm-assets" "$SUBSTRATE/bin/"
 ```
+
+`$SUBSTRATE/bin` muss vor dem Kopieren existieren. Sonst legt `cp -a` den
+Ordner `bin` selbst als Kopie von `microvm-assets` an, und `ate-setup` findet
+die Assets nicht.
 
 ### 6.1 Nestling
 
@@ -592,6 +602,21 @@ grep -RIn 'localhost:5001\|image: postgres:\|image: rustfs/\|image: jaegertracin
 Es sollten nur noch interne Registry-Referenzen übrig bleiben. Einzelne
 Treffer in Kommentaren sind unkritisch.
 
+**Digests prüfen:** Die Substrate-Manifeste pinnen Images per `sha256`. Wenn
+der Upstream-Tag inzwischen auf einen anderen Digest zeigt (z. B. bei
+`postgres:18-alpine`), bleibt der alte Digest im Manifest stehen und der Pull
+schlägt mit `not found` fehl. Spiegle in diesem Fall exakt den gepinnten
+Digest:
+
+```sh
+skopeo copy --all \
+  "docker://docker.io/library/postgres@sha256:<PINNED_DIGEST>" \
+  "docker://$REGISTRY/library/postgres:18-alpine"
+```
+
+Oder ersetze im `sed` auch den Digest durch den Wert aus
+`skopeo inspect --format '{{.Digest}}' "docker://$REGISTRY/..."`.
+
 ## 7. Substrate und agentgateway installieren
 
 ### 7.1 Agent Substrate installieren
@@ -626,6 +651,8 @@ kindCluster:
   name: kind          # an den lokalen kind-Cluster anpassen
 atenet:
   dataplane: agentgateway
+  egress:
+    credentialProvider: '{"name":"k8s.io"}'
 sandboxClasses: microvm
 images:
   repo: $REGISTRY/substrate
@@ -662,6 +689,8 @@ kind: SubstrateInstall
 namespace: ate-system
 atenet:
   dataplane: agentgateway
+  egress:
+    credentialProvider: '{"name":"k8s.io"}'
 sandboxClasses: microvm
 images:
   repo: registry.airgap.local/substrate
@@ -724,9 +753,9 @@ proxy:
     tag: v1.7.0
 EOF
 
-helm upgrade -i agentgateway-crds "$BUNDLE/charts/agentgateway-crds-1.7.0.tgz" \
+helm upgrade -i agentgateway-crds "$BUNDLE/charts/agentgateway-crds-v1.7.0.tgz" \
   -n agentgateway-system --create-namespace
-helm upgrade -i agentgateway "$BUNDLE/charts/agentgateway-1.7.0.tgz" \
+helm upgrade -i agentgateway "$BUNDLE/charts/agentgateway-v1.7.0.tgz" \
   -n agentgateway-system -f "$BASE/agentgateway-values.yaml" --wait
 ```
 
@@ -925,6 +954,7 @@ Prüfen:
 | `model_not_found` | `NESTLING_MODEL_ID` passt nicht zu `AgentgatewayModel.match.model` |
 | Modellaufruf schlägt fehl | agentgateway erreicht den internen Modellendpunkt nicht |
 | `ate-setup` lädt von GitHub | `bin/microvm-assets` fehlt oder der Stamp passt nicht; Assets aus dem Bundle kopieren |
+| `Job ... field is immutable` | Retry mit geänderten Images: `kubectl -n ate-system delete job rustfs-bucket-init` |
 | `gcloud`/GCS-Fehler bei Substrate | generischer Cluster ohne GCS; kind-Pfad verwenden oder Assets vorab bereitstellen |
 | `Job hängt/failed` nach Rollback | altes Runner-Template ohne Actor-Header unter `Strict` |
 | Grafana zeigt keine Traces | Collector/Tempo nicht bereit oder Sampling/Retention |
