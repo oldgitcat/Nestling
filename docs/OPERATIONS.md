@@ -376,6 +376,11 @@ Nicht alle Spans sind gleich belastbar:
   verwendet. Ein kompromittierter Runner könnte eigene Modellaufrufe mit einem
   anderen Trace-Header auslösen. Die Gateway-Metriken zählen diese Aufrufe
   weiterhin, die Zuordnung zum Job-Trace kann aber brechen.
+- Die **Substrate-Actor-ID** bzw. der deterministische Actor-Name
+  (`nestling-job-<job-id>`) ist eine Plattform-Identität und kann vom
+  Sandbox-Prozess nicht umbenannt werden. Sie wird aber aktuell **nicht** an
+  agentgateway übertragen oder dort verifiziert und steht nicht im
+  Gateway-Span. Sie schützt die Trace-Zuordnung daher nicht automatisch.
 
 Für Audit-Zwecke sind die Gateway-Spans und -Metriken die belastbarere Quelle;
 Runner-Spans und Transcript sind Diagnosehilfen. Ein vollständiges,
