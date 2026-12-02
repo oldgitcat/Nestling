@@ -22,8 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-import httpx
-
 from .process import free_port, terminate
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"

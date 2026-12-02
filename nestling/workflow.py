@@ -15,6 +15,7 @@ import contextlib
 import logging
 import mimetypes
 import os
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass
@@ -40,14 +41,14 @@ DBOS_SYSTEM_DATABASE_URL = (
     or ""
 )
 
-DBOS(
-    config={
-        "name": "nestling",
-        "system_database_url": DBOS_SYSTEM_DATABASE_URL,
-        "log_level": os.environ.get("NESTLING_DBOS_LOG_LEVEL", "INFO"),
-        "console_log_level": os.environ.get("NESTLING_DBOS_CONSOLE_LOG_LEVEL", "INFO"),
-    }
-)
+DBOS_CONFIG = {
+    "name": "nestling",
+    "system_database_url": DBOS_SYSTEM_DATABASE_URL,
+    "log_level": os.environ.get("NESTLING_DBOS_LOG_LEVEL", "INFO"),
+    "console_log_level": os.environ.get("NESTLING_DBOS_CONSOLE_LOG_LEVEL", "INFO"),
+}
+DBOS(config=DBOS_CONFIG)
+_instance_ready = True
 
 # DBOS queues and the system database cannot be touched from an import that
 # may already run inside an ASGI event loop (uvicorn imports the app inside
@@ -60,9 +61,12 @@ MAX_STATUS_FAILURES = 5
 
 
 def start(concurrency: int = 1) -> None:
-    global JOB_QUEUE, _started
+    global JOB_QUEUE, _started, _instance_ready
     if _started:
         return
+    if not _instance_ready:
+        DBOS(config=DBOS_CONFIG)
+        _instance_ready = True
     DBOS.launch()
     # Always upsert: changing the code must update the persisted queue config,
     # not silently keep the concurrency from the previous app version.
@@ -73,6 +77,16 @@ def start(concurrency: int = 1) -> None:
         on_conflict="always_update",
     )
     _started = True
+
+
+def stop(timeout: int = 5) -> None:
+    """Drain DBOS briefly so rolling updates do not abandon active work."""
+    global JOB_QUEUE, _started, _instance_ready
+    if _started:
+        DBOS.destroy(workflow_completion_timeout_sec=timeout)
+        _instance_ready = False
+    JOB_QUEUE = None
+    _started = False
 
 
 class JobCancelled(Exception):
@@ -86,6 +100,7 @@ class JobTimeout(Exception):
 class ObjectStoreLike(Protocol):
     def get_bytes(self, key: str) -> bytes: ...
     def put_bytes(self, key: str, data: bytes, media_type: str = ...) -> None: ...
+    def put_stream(self, key: str, stream, size: int, media_type: str = ...) -> None: ...
     def delete_bytes(self, key: str) -> None: ...
 
 
@@ -312,12 +327,19 @@ def _step_publish(job_id: str, actor: str, log_offsets: dict[str, int] | None = 
             written: list[str] = []
             try:
                 for output in state.get("outputs", []):
-                    data = runner.output(output["name"])
-                    if len(data) > svc.config.max_output_file_bytes:
-                        raise RunnerError(f"output {output['name']!r} exceeds the configured limit")
                     key = output_object_key(job_id, output["name"])
                     media_type = mimetypes.guess_type(output["name"])[0] or "application/octet-stream"
-                    svc.objects.put_bytes(key, data, media_type=media_type)
+                    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stream:
+                        size = 0
+                        for chunk in runner.iter_output(output["name"]):
+                            size += len(chunk)
+                            if size > svc.config.max_output_file_bytes:
+                                raise RunnerError(
+                                    f"output {output['name']!r} exceeds the configured limit"
+                                )
+                            stream.write(chunk)
+                        stream.seek(0)
+                        svc.objects.put_stream(key, stream, size, media_type=media_type)
                     written.append(key)
                     staged.append(
                         {
@@ -325,7 +347,7 @@ def _step_publish(job_id: str, actor: str, log_offsets: dict[str, int] | None = 
                             "kind": "output",
                             "object_key": key,
                             "original_name": output["name"],
-                            "size_bytes": len(data),
+                            "size_bytes": size,
                             "media_type": media_type,
                         }
                     )

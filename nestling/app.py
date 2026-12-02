@@ -4,23 +4,29 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import threading
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
+import dbos
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-import dbos
-
 from . import db as jobs
-from . import telemetry
-from . import workflow
+from . import telemetry, workflow
 from .config import Config, load_config
 from .loki import LokiPusher
 from .security import is_cross_site_request
@@ -36,6 +42,15 @@ TEMPLATES = Environment(
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 JOB_POST_PATHS = {"/jobs", "/api/jobs"}
 MAX_MULTIPART_OVERHEAD = 1024 * 1024
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class PendingUpload:
+    original: str
+    media_type: str
+    stream: object
+    size: int
 
 
 @dataclass
@@ -78,6 +93,7 @@ def build_services(config: Config, adapter: SubstrateAdapter | None = None) -> S
 
 def create_app(services: Services | None = None) -> FastAPI:
     config = services.config if services else load_config()
+    owns_services = services is None
     svc = services or build_services(config)
 
     @contextlib.asynccontextmanager
@@ -105,6 +121,10 @@ def create_app(services: Services | None = None) -> FastAPI:
         finally:
             stop.set()
             reaper.join(timeout=5)
+            with contextlib.suppress(Exception):
+                workflow.stop(timeout=5)
+            if owns_services:
+                svc.store.close()
             svc.loki.close()
 
     app = FastAPI(title="Nestling", lifespan=lifespan)
@@ -137,6 +157,40 @@ def create_app(services: Services | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz():
+        checks = {
+            "database": svc.store.ping(),
+            "storage": svc.objects.ready(),
+        }
+        if not all(checks.values()):
+            raise HTTPException(status_code=503, detail=checks)
+        return {"status": "ready", **checks}
+
+    @app.get("/metrics")
+    def metrics():
+        snapshot = svc.store.metrics_snapshot()
+        lines = [
+            "# HELP nestling_jobs Current jobs by status.",
+            "# TYPE nestling_jobs gauge",
+        ]
+        for status, count in sorted(snapshot["statuses"].items()):
+            lines.append(f'nestling_jobs{{status="{status}"}} {count}')
+        lines.extend(
+            [
+                "# HELP nestling_oldest_queued_seconds Age of the oldest queued job.",
+                "# TYPE nestling_oldest_queued_seconds gauge",
+                f"nestling_oldest_queued_seconds {snapshot['oldest_queued_seconds']:.3f}",
+                "# HELP nestling_cleanup_errors Jobs with an unresolved cleanup error.",
+                "# TYPE nestling_cleanup_errors gauge",
+                f"nestling_cleanup_errors {snapshot['cleanup_errors']}",
+                "# HELP nestling_terminal_jobs_last_hour Terminal jobs in the last hour.",
+                "# TYPE nestling_terminal_jobs_last_hour gauge",
+                f"nestling_terminal_jobs_last_hour {snapshot['terminal_last_hour']}",
+            ]
+        )
+        return PlainTextResponse("\n".join(lines) + "\n")
 
     # -- helpers -----------------------------------------------------------
 
@@ -177,33 +231,31 @@ def create_app(services: Services | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="job not found")
         return job
 
-    async def read_uploads(files: list[UploadFile]) -> list[tuple[str, str, bytes]]:
+    async def read_uploads(files: list[UploadFile]) -> list[PendingUpload]:
         if len(files) > config.max_input_files:
             raise HTTPException(status_code=400, detail="too many input files")
-        collected: list[tuple[str, str, bytes]] = []
+        collected: list[PendingUpload] = []
         total = 0
         for upload in files:
             if not upload.filename:
                 continue
             original = safe_display_name(upload.filename)
             media_type = upload.content_type or "application/octet-stream"
-            chunks: list[bytes] = []
-            size = 0
-            while True:
-                chunk = await upload.read(64 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                total += len(chunk)
-                if size > config.max_input_file_bytes:
-                    raise HTTPException(status_code=413, detail=f"file too large: {original}")
-                if total > config.max_input_total_bytes:
-                    raise HTTPException(status_code=413, detail="inputs exceed the total limit")
-                chunks.append(chunk)
-            collected.append((original, media_type, b"".join(chunks)))
+            try:
+                upload.file.seek(0, 2)
+                size = upload.file.tell()
+                upload.file.seek(0)
+            except (OSError, AttributeError):
+                raise HTTPException(status_code=400, detail=f"cannot read upload: {original}")
+            total += size
+            if size > config.max_input_file_bytes:
+                raise HTTPException(status_code=413, detail=f"file too large: {original}")
+            if total > config.max_input_total_bytes:
+                raise HTTPException(status_code=413, detail="inputs exceed the total limit")
+            collected.append(PendingUpload(original, media_type, upload.file, size))
         return collected
 
-    def create_job(instruction: str, uploads: list[tuple[str, str, bytes]]) -> dict:
+    def create_job(instruction: str, uploads: list[PendingUpload]) -> dict:
         instruction = (instruction or "").strip()
         if not instruction:
             raise HTTPException(status_code=400, detail="instruction must not be empty")
@@ -219,18 +271,21 @@ def create_app(services: Services | None = None) -> FastAPI:
         stored: list[str] = []
         staged: list[dict] = []
         try:
-            for original, media_type, data in uploads:
+            for upload in uploads:
                 key = f"inputs/{job['id']}/{uuid.uuid4().hex}"
-                svc.objects.put_bytes(key, data, media_type=media_type)
+                upload.stream.seek(0)
+                svc.objects.put_stream(
+                    key, upload.stream, upload.size, media_type=upload.media_type
+                )
                 stored.append(key)
                 staged.append(
                     {
                         "job_id": job["id"],
                         "kind": "input",
                         "object_key": key,
-                        "original_name": original,
-                        "size_bytes": len(data),
-                        "media_type": media_type,
+                        "original_name": upload.original,
+                        "size_bytes": upload.size,
+                        "media_type": upload.media_type,
                     }
                 )
             # Input metadata is committed atomically only after every object is
@@ -259,13 +314,37 @@ def create_app(services: Services | None = None) -> FastAPI:
     # -- UI ----------------------------------------------------------------
 
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request):
+    def index(
+        request: Request,
+        q: str = "",
+        status: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        jobs = svc.store.list_jobs(limit=limit, offset=offset, status=status or None, query=q or None)
+
+        def page_url(new_offset: int) -> str:
+            values = {"limit": limit, "offset": new_offset}
+            if q:
+                values["q"] = q
+            if status:
+                values["status"] = status
+            return f"/?{urlencode(values)}"
+
         return render(
             request,
             "index.html",
-            jobs=svc.store.list_jobs(),
+            jobs=jobs,
             logs_url_for=job_logs_url,
             jaeger_url_for=job_jaeger_url,
+            q=q,
+            status=status,
+            limit=limit,
+            offset=offset,
+            previous_url=page_url(max(0, offset - limit)) if offset > 0 else None,
+            next_url=page_url(offset + limit) if len(jobs) == limit else None,
             excerpt=lambda text: (text[:120] + "\u2026") if len(text) > 120 else text,
         )
 
@@ -293,6 +372,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             active=job["status"] in {jobs.QUEUED, jobs.STARTING, jobs.RUNNING, jobs.PUBLISHING},
             logs_url=job_logs_url(job["id"]),
             jaeger_url=job_jaeger_url(job["id"]),
+            trace_id=telemetry.trace_ids(str(job["id"]))[0],
         )
 
     @app.post("/jobs/{job_id}/cancel")
@@ -304,8 +384,20 @@ def create_app(services: Services | None = None) -> FastAPI:
     # -- JSON API ----------------------------------------------------------
 
     @app.get("/api/jobs")
-    def api_list():
-        return [_public(job) for job in svc.store.list_jobs()]
+    def api_list(
+        q: str = "",
+        status: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        return [
+            _public(job)
+            for job in svc.store.list_jobs(
+                limit=limit, offset=offset, status=status or None, query=q or None
+            )
+        ]
 
     @app.post("/api/jobs")
     async def api_create(
@@ -397,6 +489,7 @@ def _public(job: dict) -> dict:
         "model_id": job["model_id"],
         "runner_image": job["runner_image"],
         "runtime_ref": job["runtime_ref"],
+        "trace_id": telemetry.trace_ids(str(job["id"]))[0],
         "final_answer": job["final_answer"],
         "error": job["error"],
         "error_code": job["error_code"],
@@ -418,40 +511,63 @@ def _iso(value) -> str | None:
     return value.isoformat() if value else None
 
 
-def _reconcile_loop(svc: Services, stop: threading.Event) -> None:
-    """Retry cleanup and remove orphaned runtime resources.
+def _purge_expired_jobs(svc: Services) -> None:
+    if svc.config.job_retention_days <= 0:
+        return
+    cutoff = jobs.now() - timedelta(days=svc.config.job_retention_days)
+    for job in svc.store.expired_jobs(cutoff):
+        try:
+            for artifact in svc.store.list_artifacts(job["id"]):
+                svc.objects.delete_bytes(artifact["object_key"])
+            svc.store.delete_job(job["id"])
+        except Exception as exc:
+            log.warning("retention failed for job %s: %s", job["id"], exc)
 
-    Only actors whose name matches this application's strict pattern and that
-    have no unfinished job are touched.
-    """
-    while not stop.wait(svc.config.cleanup_interval_seconds):
+
+def _reconcile_once(svc: Services) -> None:
+    """Retry cleanup, then remove resources no live job owns."""
+    for job in svc.store.jobs_needing_cleanup():
+        actor = job["runtime_ref"] or actor_name_for(str(job["id"]))
         try:
-            for job in svc.store.jobs_needing_cleanup():
-                actor = job["runtime_ref"] or actor_name_for(str(job["id"]))
-                try:
-                    svc.adapter.delete_actor(actor)
-                except Exception as exc:
-                    svc.store.cleanup_failed(job["id"], f"{type(exc).__name__}: {exc}")
-                else:
-                    svc.store.cleanup_done(job["id"])
-        except Exception:
-            pass
+            svc.adapter.delete_actor(actor)
+        except Exception as exc:
+            svc.store.cleanup_failed(job["id"], f"{type(exc).__name__}: {exc}")
+        else:
+            svc.store.cleanup_done(job["id"])
+    active = {actor_name_for(str(j["id"])) for j in svc.store.unfinished()}
+    for actor in svc.adapter.list_actors():
+        if not actor.startswith("nestling-job-"):
+            continue
         try:
-            active = {actor_name_for(str(j["id"])) for j in svc.store.unfinished()}
-            for actor in svc.adapter.list_actors():
-                if not actor.startswith("nestling-job-"):
+            job_id = uuid.UUID(actor.removeprefix("nestling-job-"))
+        except ValueError:
+            continue
+        if actor in active:
+            continue
+        job = svc.store.get_job(job_id)
+        if job is None or job["status"] in jobs.TERMINAL:
+            svc.adapter.delete_actor(actor)
+    _purge_expired_jobs(svc)
+
+
+def _reconcile_loop(svc: Services, stop: threading.Event) -> None:
+    """Run cleanup on the elected replica, with a held PostgreSQL lock."""
+    lock_conn = None
+    try:
+        while not stop.wait(svc.config.cleanup_interval_seconds):
+            if lock_conn is None:
+                lock_conn = svc.store.try_reaper_lock()
+                if lock_conn is None:
                     continue
-                try:
-                    job_id = uuid.UUID(actor.removeprefix("nestling-job-"))
-                except ValueError:
-                    continue
-                if actor in active:
-                    continue
-                job = svc.store.get_job(job_id)
-                if job is None or job["status"] in jobs.TERMINAL:
-                    svc.adapter.delete_actor(actor)
-        except Exception:
-            pass
+            try:
+                _reconcile_once(svc)
+            except Exception:
+                log.exception("cleanup pass failed")
+                svc.store.release_reaper_lock(lock_conn)
+                lock_conn = None
+    finally:
+        if lock_conn is not None:
+            svc.store.release_reaper_lock(lock_conn)
 
 
 app = create_app()

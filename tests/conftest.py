@@ -105,6 +105,7 @@ def services(config, fake_goose, tmp_path):
                 store.request_cancel(job["id"])
         time.sleep(0.1)
     adapter.close()
+    store.close()
 
 
 @pytest.fixture()

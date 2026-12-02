@@ -55,6 +55,7 @@ class Config:
     max_output_file_bytes: int
 
     cleanup_interval_seconds: int
+    job_retention_days: int = 30
     job_concurrency: int = 2
 
     # Browser-facing Grafana link for per-job logs. Empty hides the buttons.
@@ -122,6 +123,7 @@ def load_config() -> Config:
         max_output_files=_env_int("NESTLING_MAX_OUTPUT_FILES", 20),
         max_output_file_bytes=_env_int("NESTLING_MAX_OUTPUT_FILE_BYTES", 20 * 1024 * 1024),
         cleanup_interval_seconds=_env_int("NESTLING_CLEANUP_INTERVAL_SECONDS", 60),
+        job_retention_days=_env_int("NESTLING_JOB_RETENTION_DAYS", 30),
         job_concurrency=_env_int("NESTLING_JOB_CONCURRENCY", 2),
         grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:3000"),
         grafana_logs_dashboard=_env("NESTLING_GRAFANA_LOGS_DASHBOARD", "nestling-logs"),
@@ -156,6 +158,8 @@ def _validate(cfg: Config) -> None:
         raise ValueError("NESTLING_JOB_CONCURRENCY must be at least 1")
     if cfg.cleanup_interval_seconds < 1:
         raise ValueError("NESTLING_CLEANUP_INTERVAL_SECONDS must be positive")
+    if cfg.job_retention_days < 0:
+        raise ValueError("NESTLING_JOB_RETENTION_DAYS must not be negative")
     if cfg.loki_url:
         parsed = urlparse(cfg.loki_url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:

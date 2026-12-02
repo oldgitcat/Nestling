@@ -1,6 +1,5 @@
 """Runner transcript endpoint helpers: no HTTP server, no microVM."""
 
-from pathlib import Path
 
 import pytest
 

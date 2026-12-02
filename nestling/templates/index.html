@@ -15,6 +15,17 @@
 
 <section class="card" id="jobs">
   <h1>Jobs</h1>
+  <form method="get" action="/" class="filters">
+    <input type="search" name="q" value="{{ q or '' }}" placeholder="Auftrag durchsuchen">
+    <select name="status">
+      <option value="">Alle Status</option>
+      {% for value in ("queued", "starting", "running", "publishing", "succeeded", "failed", "cancelled") %}
+      <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ value }}</option>
+      {% endfor %}
+    </select>
+    <input type="hidden" name="limit" value="{{ limit }}">
+    <button type="submit">Filtern</button>
+  </form>
   {% if jobs %}
   <table>
     <thead>
@@ -48,28 +59,37 @@
   {% else %}
   <p>Noch keine Jobs.</p>
   {% endif %}
+  {% if previous_url or next_url %}
+  <p class="pagination">
+    {% if previous_url %}<a href="{{ previous_url }}">Zurück</a>{% endif %}
+    {% if next_url %}<a href="{{ next_url }}">Weiter</a>{% endif %}
+  </p>
+  {% endif %}
 </section>
 <script>
   (() => {
     const jobs = document.getElementById("jobs");
     const form = document.querySelector('form[action="/jobs"]');
+    const filters = document.querySelector('form[action="/"]');
     let dirty = false;
     let running = false;
 
-    if (form) {
-      form.addEventListener("input", () => { dirty = true; });
-      form.addEventListener("change", () => { dirty = true; });
+    for (const element of [form, filters]) {
+      if (!element) continue;
+      element.addEventListener("input", () => { dirty = true; });
+      element.addEventListener("change", () => { dirty = true; });
     }
 
     async function refreshJobs() {
       // Never replace form state while it is being edited or contains files.
-      if (running || dirty || (form && form.contains(document.activeElement))) {
+      const editing = [form, filters].some((element) => element && element.contains(document.activeElement));
+      if (running || dirty || editing) {
         setTimeout(refreshJobs, 10000);
         return;
       }
       running = true;
       try {
-        const response = await fetch(window.location.pathname, {
+        const response = await fetch(window.location.pathname + window.location.search, {
           headers: { "X-Requested-With": "fetch" },
           cache: "no-store",
         });

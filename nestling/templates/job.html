@@ -24,6 +24,7 @@
     <dt>Laufzeitlimit</dt><dd>{{ job.timeout_seconds }} s</dd>
     <dt>Modell</dt><dd>{{ job.model_id }}</dd>
     <dt>Runtime</dt><dd>{{ job.runtime_ref or "—" }}</dd>
+    <dt>Trace-ID</dt><dd class="mono">{{ trace_id }}</dd>
   </dl>
   {% if job.error %}
   <div class="error">

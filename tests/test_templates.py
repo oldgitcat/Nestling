@@ -58,7 +58,8 @@ def test_index_does_not_reload_the_whole_page_during_editing():
     )
     assert 'http-equiv="refresh"' not in html
     assert 'id="jobs"' in html
-    assert "dirty || (form && form.contains(document.activeElement))" in html
+    assert "const editing = [form, filters].some" in html
+    assert "running || dirty || editing" in html
 
 
 def test_cross_site_browser_mutations_are_rejected():

@@ -43,6 +43,22 @@ class ObjectStore:
             ContentType=media_type,
         )
 
+    def put_stream(self, key: str, stream, size: int, media_type: str = "application/octet-stream") -> None:
+        """Upload a seekable stream without loading it into memory."""
+        self.client.upload_fileobj(
+            stream,
+            self.bucket,
+            key,
+            ExtraArgs={"ContentType": media_type},
+        )
+
+    def ready(self) -> bool:
+        try:
+            self.client.head_bucket(Bucket=self.bucket)
+            return True
+        except Exception:
+            return False
+
     def get_bytes(self, key: str) -> bytes:
         response = self.client.get_object(Bucket=self.bucket, Key=key)
         return response["Body"].read()

@@ -493,6 +493,33 @@ Job-ID abgeleitet (`nestling-job-<uuid>`), sodass ein Wiederanlauf den
 vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 `SetWorkflowID(..., "return-existing")` verhindert doppeltes Einreihen.
 
+## Betriebshärtung
+
+- **Readiness:** `/readyz` prüft PostgreSQL und RustFS. Kubernetes nutzt
+  `/readyz` als Readiness- und Startup-Probe; `/healthz` bleibt Liveness.
+- **Metriken:** `/metrics` liefert Jobzahlen nach Status, älteste wartende
+  Jobs, Cleanup-Fehler und terminale Jobs der letzten Stunde. Prometheus
+  scrapt die App über die Pod-Annotationen; Alert-Regeln liegen in
+  `deploy/observability/10-prometheus.yaml`.
+- **Retention:** `NESTLING_JOB_RETENTION_DAYS` entfernt terminale Jobs und
+  ihre RustFS-Objekte nach Ablauf. `0` deaktiviert die Retention. Der Reaper
+  löscht erst die Objekte und danach die Datenbankzeile.
+- **Leader Election:** Der Reaper hält einen PostgreSQL-Advisory-Lock. Weitere
+  App-Replicas warten, statt Cleanup doppelt auszuführen.
+- **Streaming:** Uploads werden nicht mehr komplett im App-Speicher gehalten;
+  sie gehen als Stream nach RustFS. Outputs werden über einen begrenzten
+  Spooled-Temporary-Stream veröffentlicht.
+- **Netzwerk:** `deploy/core/46-network-policy.yaml` erlaubt PostgreSQL und
+  RustFS nur Ingress vom App-Pod. Weitere Egress-Pfade bleiben bewusst offen,
+  weil der Adapter Substrate und die Kubernetes-API erreicht.
+- **Shutdown:** Beim App-Stopp werden Reaper und DBOS kurz drainiert, dann
+  Verbindungspool und Loki geschlossen. Nicht abgeschlossene Workflows werden
+  beim nächsten Start durch DBOS wieder aufgenommen.
+- **Jobs-UI:** Liste und API unterstützen `q`, `status`, `limit` und `offset`.
+  Die UI zeigt standardmäßig 50 Jobs; maximal 200 pro Seite.
+- **Trace-Korrelation:** Job-ID, deterministische Trace-ID, Loki-Labels und
+  Jaeger-Link sind in API und Jobdetail sichtbar.
+
 ## Tests
 
 ```sh

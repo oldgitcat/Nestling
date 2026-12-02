@@ -65,6 +65,13 @@ class RunnerClient:
             raise RunnerError(f"output {name!r}: HTTP {response.status_code}")
         return response.content
 
+    def iter_output(self, name: str, chunk_size: int = 64 * 1024):
+        path = f"/outputs/{quote(name, safe='')}"
+        with self._client.stream("GET", path) as response:
+            if response.status_code != 200:
+                raise RunnerError(f"output {name!r}: HTTP {response.status_code}")
+            yield from response.iter_bytes(chunk_size)
+
     def logs(self, name: str, offset: int = 0) -> tuple[bytes, int]:
         """Return a chunk of one runner log stream and the next byte offset."""
         response = self._client.get("/logs", params={"name": name, "offset": offset})

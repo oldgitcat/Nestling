@@ -27,6 +27,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 - **Zwei Jobs gleichzeitig** (`NESTLING_JOB_CONCURRENCY`, Default 2); weitere
   Jobs warten in der Queue. Ein Burst von 100 Jobs startet keine 100 VMs.
 - Live-Transkripte in Loki, per-Job-Buttons für Logs und Jaeger-Traces.
+- Readiness-/Liveness-Probes, Prometheus-Metriken, Reaper-Leader-Lock,
+  Job-Retention und paginierte Jobs mit Suche.
 - Traces von App, agentgateway und Substrate über einen OTel-Collector nach
   Jaeger und Tempo.
 
@@ -134,12 +136,14 @@ Weitere Endpunkte:
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| `GET` | `/api/jobs` | Jobs auflisten (max. 200) |
+| `GET` | `/api/jobs` | Jobs auflisten (`q`, `status`, `limit`, `offset`; max. 200) |
 | `POST` | `/api/jobs` | Job anlegen |
 | `GET` | `/api/jobs/{id}` | Jobdetails und Artefakte |
 | `POST` | `/api/jobs/{id}/cancel` | Abbruch anfordern |
 | `GET` | `/api/jobs/{id}/artifacts/{artifact_id}` | Artefakt herunterladen |
-| `GET` | `/healthz` | Health-Check |
+| `GET` | `/healthz` | Liveness |
+| `GET` | `/readyz` | Readiness inklusive DB und RustFS |
+| `GET` | `/metrics` | Prometheus-Metriken der Jobverwaltung |
 
 Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar.
 
@@ -160,6 +164,7 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
 | `NESTLING_LOKI_URL` | Loki-Push für Live-Logs; leer deaktiviert |
+| `NESTLING_JOB_RETENTION_DAYS` | Aufbewahrung terminaler Jobs und Artefakte; `0` deaktiviert |
 | `NESTLING_GRAFANA_URL` | Browser-URL für Logs-Buttons |
 | `NESTLING_JAEGER_URL` | Browser-URL für Jaeger-Trace-Buttons |
 | `NESTLING_OTLP_TRACES_URL` | OTLP-Endpunkt des Collectors |
@@ -227,7 +232,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **70 passed** (plus 15 Subtests). Abgedeckt sind unter
+Aktueller Stand: **74 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.

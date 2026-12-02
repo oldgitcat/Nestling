@@ -2,7 +2,6 @@ import json
 
 from nestling import telemetry
 
-
 JOB = "b972cd3c-4a5a-47ef-ad44-90a352c4f260"
 START = 1_795_200_000 * telemetry.NS
 END = START + 10 * telemetry.NS

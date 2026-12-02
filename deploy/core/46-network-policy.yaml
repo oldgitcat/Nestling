@@ -1,0 +1,42 @@
+# Keep the data services reachable only from the application pod. The app's
+# egress stays open because it must reach ate-api/Substrate and the Kubernetes
+# API through the adapter.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-postgres
+  namespace: nestling
+spec:
+  podSelector:
+    matchLabels:
+      app: nestling-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: nestling-app
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-rustfs
+  namespace: nestling
+spec:
+  podSelector:
+    matchLabels:
+      app: nestling-rustfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: nestling-app
+      ports:
+        - protocol: TCP
+          port: 9000

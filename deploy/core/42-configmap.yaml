@@ -48,3 +48,5 @@ data:
   NESTLING_MAX_OUTPUT_FILES: "20"
   NESTLING_MAX_OUTPUT_FILE_BYTES: "20971520"
   NESTLING_CLEANUP_INTERVAL_SECONDS: "60"
+  # 0 disables metadata/object retention. Requires the cleanup_required flag to be clear.
+  NESTLING_JOB_RETENTION_DAYS: "30"

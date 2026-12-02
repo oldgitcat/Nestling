@@ -10,6 +10,7 @@ from typing import Any, Iterator
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 QUEUED = "queued"
 STARTING = "starting"
@@ -80,20 +81,43 @@ def can_transition(current: str, target: str) -> bool:
 
 
 class Store:
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, *, pool_size: int = 8) -> None:
         self.url = url
+        self.pool = ConnectionPool(
+            url,
+            min_size=1,
+            max_size=pool_size,
+            timeout=10,
+            kwargs={"row_factory": dict_row},
+            open=False,
+        )
+        self._opened = False
+
+    def close(self) -> None:
+        if self._opened and not self.pool.closed:
+            self.pool.close()
+        self._opened = False
 
     @contextlib.contextmanager
     def connect(self) -> Iterator[psycopg.Connection]:
-        conn = psycopg.connect(self.url, row_factory=dict_row)
+        if not self._opened:
+            self.pool.open()
+            self._opened = True
+        with self.pool.connection() as conn:
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def ping(self) -> bool:
         try:
-            yield conn
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+            with self.connect() as conn:
+                conn.execute("SELECT 1")
+            return True
+        except Exception:
+            return False
 
     def init_schema(self) -> None:
         with self.connect() as conn:
@@ -127,10 +151,27 @@ class Store:
         with self.connect() as conn:
             return conn.execute("SELECT * FROM jobs WHERE id = %s", (job_id,)).fetchone()
 
-    def list_jobs(self, limit: int = 200) -> list[dict[str, Any]]:
+    def list_jobs(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        status: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where = []
+        params: list[Any] = []
+        if status:
+            where.append("status = %s")
+            params.append(status)
+        if query:
+            where.append("instruction ILIKE %s")
+            params.append(f"%{query}%")
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        params.extend([limit, offset])
         with self.connect() as conn:
             return conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT %s", (limit,)
+                f"SELECT * FROM jobs {clause} ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                params,
             ).fetchall()
 
     def transition(
@@ -197,6 +238,76 @@ class Store:
             return conn.execute(
                 "SELECT * FROM jobs WHERE status IN (%s, %s, %s, %s)", (QUEUED, STARTING, RUNNING, PUBLISHING)
             ).fetchall()
+
+    def metrics_snapshot(self) -> dict[str, Any]:
+        with self.connect() as conn:
+            statuses = {
+                row["status"]: row["count"]
+                for row in conn.execute(
+                    "SELECT status, count(*) AS count FROM jobs GROUP BY status"
+                ).fetchall()
+            }
+            oldest = conn.execute(
+                "SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0) AS age "
+                "FROM jobs WHERE status = %s",
+                (QUEUED,),
+            ).fetchone()["age"]
+            cleanup_errors = conn.execute(
+                "SELECT count(*) AS count FROM jobs WHERE cleanup_error IS NOT NULL"
+            ).fetchone()["count"]
+            failures = conn.execute(
+                "SELECT count(*) AS count FROM jobs WHERE status IN (%s, %s) "
+                "AND ended_at > now() - interval '1 hour'",
+                (FAILED, CANCELLED),
+            ).fetchone()["count"]
+        return {
+            "statuses": statuses,
+            "oldest_queued_seconds": float(oldest or 0),
+            "cleanup_errors": int(cleanup_errors),
+            "terminal_last_hour": int(failures),
+        }
+
+    def expired_jobs(self, before: datetime, limit: int = 100) -> list[dict[str, Any]]:
+        """Terminal jobs whose cleanup is complete and retention has elapsed."""
+        with self.connect() as conn:
+            return conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE status IN (%s, %s, %s)
+                  AND cleanup_required = false
+                  AND ended_at IS NOT NULL
+                  AND ended_at < %s
+                ORDER BY ended_at
+                LIMIT %s
+                """,
+                (SUCCEEDED, FAILED, CANCELLED, before, limit),
+            ).fetchall()
+
+    def delete_job(self, job_id: uuid.UUID | str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+
+    # -- reaper leader election ------------------------------------------
+
+    def try_reaper_lock(self) -> psycopg.Connection | None:
+        """Return a dedicated connection holding the reaper lock, or None."""
+        conn = psycopg.connect(self.url, autocommit=True)
+        try:
+            row = conn.execute(
+                "SELECT pg_try_advisory_lock(%s)", (0x4E455354,)
+            ).fetchone()
+            if row and row[0]:
+                return conn
+        except Exception:
+            conn.close()
+            raise
+        conn.close()
+        return None
+
+    def release_reaper_lock(self, conn: psycopg.Connection) -> None:
+        with contextlib.suppress(Exception):
+            conn.execute("SELECT pg_advisory_unlock(%s)", (0x4E455354,))
+        conn.close()
 
     # -- artifacts ---------------------------------------------------------
 

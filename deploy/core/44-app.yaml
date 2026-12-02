@@ -23,6 +23,10 @@ spec:
     metadata:
       labels:
         app: nestling-app
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8080"
     spec:
       serviceAccountName: nestling-app
       containers:
@@ -55,12 +59,23 @@ spec:
           envFrom:
             - configMapRef:
                 name: nestling-config
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 24
           readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
             httpGet:
               path: /healthz
               port: 8080
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 6
           resources:
             requests:
               cpu: 100m

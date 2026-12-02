@@ -2,10 +2,10 @@
 fake goose process (tests/support/fake_goose.py)."""
 
 import time
-
-from tests.conftest import requires_pg
+from datetime import timedelta
 
 from nestling import db as jobs
+from tests.conftest import requires_pg
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
@@ -79,6 +79,7 @@ def test_goose_error_fails_job_without_retry(client, monkeypatch):
 @requires_pg
 def test_timeout_stops_execution(client, services, monkeypatch):
     from dataclasses import replace
+
     from fastapi.testclient import TestClient
 
     from nestling.app import create_app
@@ -143,15 +144,15 @@ def test_cross_site_job_creation_is_rejected(client, services):
 @requires_pg
 def test_input_storage_failure_leaves_no_artifact_metadata(client, services, monkeypatch):
     calls = []
-    original = services.objects.put_bytes
+    original = services.objects.put_stream
 
-    def fail_second(key, data, media_type="application/octet-stream"):
+    def fail_second(key, stream, size, media_type="application/octet-stream"):
         calls.append(key)
         if len(calls) == 2:
             raise RuntimeError("storage unavailable")
-        original(key, data, media_type=media_type)
+        original(key, stream, size, media_type=media_type)
 
-    monkeypatch.setattr(services.objects, "put_bytes", fail_second)
+    monkeypatch.setattr(services.objects, "put_stream", fail_second)
     response = client.post(
         "/api/jobs",
         data={"instruction": "zwei Dateien"},
@@ -208,6 +209,115 @@ def test_output_artifact_metadata_is_idempotent(services):
     assert services.store.add_output_artifacts(rows) is False
     artifacts = services.store.list_artifacts(job["id"])
     assert [item["original_name"] for item in artifacts] == ["one.txt"]
+
+
+@requires_pg
+def test_retention_removes_artifacts_and_job(services):
+    from dataclasses import replace
+
+    from nestling.app import _purge_expired_jobs
+
+    job = services.store.create_job(
+        instruction="retention",
+        timeout_seconds=60,
+        model_id="test-model",
+        runner_image="test@sha256:0000",
+        workflow_id="wf-retention",
+    )
+    key = f"inputs/{job['id']}/old"
+    services.objects.put_bytes(key, b"old")
+    services.store.add_artifact(
+        job_id=job["id"],
+        kind="input",
+        object_key=key,
+        original_name="old.txt",
+        size_bytes=3,
+        media_type="text/plain",
+    )
+    services.store.transition(job["id"], jobs.FAILED, ended=True)
+    with services.store.connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET ended_at = now() - interval '40 days' WHERE id = %s",
+            (job["id"],),
+        )
+    services.config = replace(services.config, job_retention_days=30)
+
+    _purge_expired_jobs(services)
+
+    assert services.store.get_job(job["id"]) is None
+    assert key not in services.objects.data
+
+
+@requires_pg
+def test_readiness_metrics_and_trace_id(client):
+    ready = client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json()["database"] is True
+    assert ready.json()["storage"] is True
+
+    job = client.post("/api/jobs", data={"instruction": "metrics"}).json()
+    wait_for(client, job["id"], TERMINAL)
+
+    metrics = client.get("/metrics").text
+    assert "nestling_jobs{" in metrics
+    assert "nestling_oldest_queued_seconds" in metrics
+    detail = client.get(f"/api/jobs/{job['id']}").json()
+    assert len(detail["trace_id"]) == 32
+
+
+@requires_pg
+def test_job_list_filters_and_paginates(client, services):
+    def create(instruction):
+        job = services.store.create_job(
+            instruction=instruction,
+            timeout_seconds=60,
+            model_id="test-model",
+            runner_image="test@sha256:0000",
+            workflow_id=f"wf-{instruction}",
+        )
+        services.store.transition(job["id"], jobs.FAILED, ended=True)
+        return job
+
+    create("needle one")
+    create("needle two")
+    create("other")
+
+    filtered = client.get("/api/jobs", params={"q": "needle", "limit": 1}).json()
+    assert len(filtered) == 1
+    assert "needle" in filtered[0]["instruction"]
+    page = client.get("/api/jobs", params={"limit": 1, "offset": 1}).json()
+    assert len(page) == 1
+    queued = client.get("/api/jobs", params={"status": "failed"}).json()
+    assert len(queued) == 3
+
+
+@requires_pg
+def test_retention_and_reaper_lock(services):
+    job = services.store.create_job(
+        instruction="expired",
+        timeout_seconds=60,
+        model_id="test-model",
+        runner_image="test@sha256:0000",
+        workflow_id="wf-expired",
+    )
+    services.store.transition(job["id"], jobs.FAILED, ended=True)
+    with services.store.connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET ended_at = now() - interval '40 days' WHERE id = %s",
+            (job["id"],),
+        )
+    expired = services.store.expired_jobs(jobs.now() - timedelta(days=30))
+    assert [row["id"] for row in expired] == [job["id"]]
+    services.store.delete_job(job["id"])
+    assert services.store.get_job(job["id"]) is None
+
+    lock = services.store.try_reaper_lock()
+    assert lock is not None
+    assert services.store.try_reaper_lock() is None
+    services.store.release_reaper_lock(lock)
+    second = services.store.try_reaper_lock()
+    assert second is not None
+    services.store.release_reaper_lock(second)
 
 
 @requires_pg
