@@ -87,7 +87,6 @@ header {
   font-size: .85rem;
   font-weight: 800;
 }
-.note { color: var(--muted); font-size: .8rem; }
 
 main {
   width: min(1120px, 100%);
