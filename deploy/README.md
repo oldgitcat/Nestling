@@ -59,7 +59,11 @@ Substrate-API:
 5. Modell-Proxy:
 
    ```sh
-   printf '%s' '<openrouter-key>' > deploy/agentgateway/openrouter.key
+   read -rsp 'OpenRouter API key: ' OPENROUTER_API_KEY; echo
+   kubectl -n agentgateway-system create secret generic openrouter-api-key \
+     --from-literal=api-key="$OPENROUTER_API_KEY" \
+     --dry-run=client -o yaml | kubectl apply -f -
+   unset OPENROUTER_API_KEY
    kubectl apply -k deploy/agentgateway
    ```
 

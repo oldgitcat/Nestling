@@ -1,0 +1,21 @@
+# The app image only needs requirements.txt, nestling/ and the kubectl-ate
+# binary. Keeping the build context small also keeps secrets, tests and the
+# local Substrate checkout out of the Docker daemon.
+.git
+.gitignore
+.venv
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+*.md
+.agents
+skills-lock.json
+substrate
+tests
+docs
+deploy
+runner
+docker
+bin/*
+!bin/kubectl-ate

@@ -2,10 +2,12 @@
 # exactly this name and agentgateway forwards the request to OpenRouter.
 #
 # The API key lives in Secret `agentgateway-system/openrouter-api-key`
-# (key `api-key`, value without a `Bearer ` prefix). The secretGenerator in
-# kustomization.yaml builds it from the gitignored file openrouter.key:
-#   printf '%s' 'sk-or-v1-...' > deploy/agentgateway/openrouter.key
-#   kubectl apply -k deploy/agentgateway
+# (key `api-key`, value without a `Bearer ` prefix). Create it directly:
+#   read -rsp 'OpenRouter API key: ' OPENROUTER_API_KEY; echo
+#   kubectl -n agentgateway-system create secret generic openrouter-api-key \
+#     --from-literal=api-key="$OPENROUTER_API_KEY" \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   unset OPENROUTER_API_KEY
 # It never leaves the gateway namespace: the actors send no credential at all.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayModel

@@ -77,6 +77,9 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 
 ## Images bauen
 
+Kurzweg: `make images` baut und pusht App und Runner und zeigt die Digests.
+Die folgenden Befehle sind die manuelle Variante.
+
 ```sh
 # Runner (im Sandbox). goose wird beim Build aus dem offiziellen Release geholt.
 docker build -f docker/runner.Dockerfile --build-arg GOOSE_VERSION=1.60.2 \
@@ -86,10 +89,9 @@ docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-runne
 # -> Digest in deploy/substrate/20-runner-template.yaml und deploy/core/42-configmap.yaml eintragen
 
 # App (FastAPI + DBOS + kubectl-ate)
-mkdir -p /tmp/nestling-app-build/bin
-(cd substrate && CGO_ENABLED=0 go build -o /tmp/nestling-app-build/bin/kubectl-ate ./cmd/kubectl-ate)
-cp -r nestling requirements.txt /tmp/nestling-app-build/
-docker build -f docker/app.Dockerfile -t localhost:5001/nestling-app:dev /tmp/nestling-app-build
+mkdir -p bin
+(cd substrate && CGO_ENABLED=0 go build -o ../bin/kubectl-ate ./cmd/kubectl-ate)
+docker build -f docker/app.Dockerfile -t localhost:5001/nestling-app:dev .
 docker push localhost:5001/nestling-app:dev
 docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-app:dev
 # -> Digest in deploy/core/44-app.yaml eintragen
@@ -140,6 +142,10 @@ Der Modellschlüssel liegt **nicht** hier, sondern in
 `agentgateway-system/openrouter-api-key` (siehe unten). `deploy/examples/secret.example.yaml`
 zeigt nur die Schlüsselnamen.
 
+Wichtig: Den Modellschlüssel niemals in eine Datei im Repository schreiben.
+Falls er versehentlich in einer Datei, einem Build-Kontext oder in der
+Shell-History gelandet ist, bei OpenRouter rotieren und das Secret neu setzen.
+
 Nicht geheime Werte stehen in `deploy/core/42-configmap.yaml`;
 `NESTLING_MODEL_BASE_URL` ist standardmäßig
 `http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1`, und
@@ -174,8 +180,14 @@ helm upgrade -i agentgateway-crds oci://cr.agentgateway.dev/charts/agentgateway-
 helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
   -n agentgateway-system --version v1.7.0 --set controller.image.pullPolicy=Always --wait
 
-# Gateway, Modell, Tracing und Secret: reine Kubernetes-Objekte
-printf '%s' 'sk-or-v1-...' > deploy/agentgateway/openrouter.key   # gitignored
+# Secret einmalig anlegen, ohne den Key in eine Datei zu schreiben
+read -rsp 'OpenRouter API key: ' OPENROUTER_API_KEY; echo
+kubectl -n agentgateway-system create secret generic openrouter-api-key \
+  --from-literal=api-key="$OPENROUTER_API_KEY" \
+  --dry-run=client -o yaml | kubectl apply -f -
+unset OPENROUTER_API_KEY
+
+# Gateway, Modell und Tracing
 kubectl apply -k deploy/agentgateway
 ```
 
@@ -549,6 +561,9 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
   Trace-Link sind in API und Jobdetail sichtbar.
 
 ## Tests
+
+Kurzweg: `make test` startet den temporären PostgreSQL-Container, führt die
+Suite aus und räumt ihn wieder auf. Manuell:
 
 ```sh
 .venv/bin/pip install -r requirements-dev.txt

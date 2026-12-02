@@ -221,7 +221,16 @@ einen bereits abgesicherten internen Zugang.
 
 ## Tests
 
-Die Tests brauchen ein PostgreSQL. Ein vorhandenes Image reicht:
+```sh
+make test
+```
+
+Das Makefile startet einen temporären PostgreSQL-Container, führt die Suite
+aus und räumt ihn wieder auf. Voraussetzung: `.venv` mit
+`requirements-dev.txt`.
+
+<details>
+<summary>Ohne Make</summary>
 
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
@@ -233,6 +242,8 @@ docker run -d --rm --name nestling-test-pg \
 NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
   .venv/bin/pytest -q
 ```
+
+</details>
 
 Aktueller Stand: **83 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
