@@ -192,7 +192,7 @@ Grafana-Dashboards:
 - **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler.
 - **Nestling Jobs:** Job-Traces in Tempo.
 - **Nestling Trace:** einzelner Job-Trace per Trace-ID.
-- **Nestling Logs:** archiviertes goose-Transkript und stderr, 30-s-Refresh.
+- **Nestling Logs:** archiviertes goose-Transkript und stderr, Job-Liste/Dropdown, 30-s-Refresh.
 
 Alle Traces laufen über den OTel-Collector und werden nach **Jaeger und
 Tempo** exportiert. Grafana und die Job-Seite nutzen Tempo, weil Jaeger 2.22

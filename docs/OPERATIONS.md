@@ -366,7 +366,12 @@ Die **Job-Detailseite** zeigt das Transkript live:
 
 Grafana bleibt das **Archiv**, nicht die primäre Live-Ansicht:
 
-- Dashboard **Nestling Logs** öffnen, Job-ID eintragen (oder `.*` für alle).
+- Dashboard **Nestling Logs** öffnen. Oben steht die Tabelle
+  **Alle Jobs (7 Tage)** mit Job-ID und Zeilenzahl; ein Klick auf eine ID
+  bietet **Transkript öffnen** und **In Nestling öffnen**.
+- Die Job-ID ist zusätzlich als Dropdown-Variable verfügbar; die Auswahl
+  filtert beide Panels. Die Tabelle enthält auch Jobs, deren Datenbankzeile
+  bereits gelöscht ist, solange ihre Logs noch in Loki liegen.
 - Auto-Refresh steht auf 30 s; für echtes Streaming kann in
   **Explore → Loki** die Query `{app="nestling", job_id="<id>"}` mit
   **Live** geöffnet werden.

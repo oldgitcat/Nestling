@@ -1,14 +1,115 @@
 {
-  "annotations": { "list": [] },
+  "annotations": {
+    "list": []
+  },
   "description": "Archived goose transcript (7 days). The live view is on the Nestling job detail page.",
   "editable": true,
   "graphTooltip": 0,
   "id": null,
   "panels": [
     {
-      "datasource": { "type": "loki", "uid": "loki" },
-      "fieldConfig": { "defaults": {}, "overrides": [] },
-      "gridPos": { "h": 14, "w": 24, "x": 0, "y": 0 },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "job_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Job ID"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Transkript öffnen",
+                    "url": "/d/nestling-logs?var-job_id=${__value.text}&from=now-7d&to=now"
+                  },
+                  {
+                    "title": "In Nestling öffnen",
+                    "url": "http://127.0.0.1:8080/jobs/${__value.text}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 3,
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Zeilen",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "editorMode": "code",
+          "expr": "sum by (job_id) (count_over_time({app=\"nestling\", stream=\"goose\"}[7d]))",
+          "queryType": "instant",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "title": "Alle Jobs (7 Tage)",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "Zeilen",
+              "Value #A": "Zeilen"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
       "id": 1,
       "options": {
         "dedupStrategy": "none",
@@ -21,9 +122,12 @@
       },
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
-          "expr": "{app=\"nestling\", stream=\"goose\", job_id=~\"$job_id\"}",
+          "expr": "{app=\"nestling\", stream=\"goose\", job_id=\"$job_id\"}",
           "queryType": "range",
           "refId": "A"
         }
@@ -32,9 +136,20 @@
       "type": "logs"
     },
     {
-      "datasource": { "type": "loki", "uid": "loki" },
-      "fieldConfig": { "defaults": {}, "overrides": [] },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 14 },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
       "id": 2,
       "options": {
         "dedupStrategy": "none",
@@ -47,9 +162,12 @@
       },
       "targets": [
         {
-          "datasource": { "type": "loki", "uid": "loki" },
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
           "editorMode": "code",
-          "expr": "{app=\"nestling\", stream=\"err\", job_id=~\"$job_id\"}",
+          "expr": "{app=\"nestling\", stream=\"err\", job_id=\"$job_id\"}",
           "queryType": "range",
           "refId": "A"
         }
@@ -60,21 +178,40 @@
   ],
   "refresh": "30s",
   "schemaVersion": 41,
-  "tags": ["nestling", "logs"],
+  "tags": [
+    "nestling",
+    "logs"
+  ],
   "templating": {
     "list": [
       {
-        "current": { "selected": true, "text": ".*", "value": ".*" },
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
         "hide": 0,
+        "includeAll": false,
         "label": "Job ID",
+        "multi": false,
         "name": "job_id",
-        "options": [{ "selected": true, "text": ".*", "value": ".*" }],
-        "query": ".*",
-        "type": "textbox"
+        "options": [],
+        "query": "label_values({app=\"nestling\"}, job_id)",
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
       }
     ]
   },
-  "time": { "from": "now-15m", "to": "now" },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "timezone": "browser",
   "title": "Nestling Logs",
   "uid": "nestling-logs",
