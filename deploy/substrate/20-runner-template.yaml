@@ -2,13 +2,13 @@
 #   kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
 metadata:
   atespace: nestling
-  name: nestling-runner-logs3
+  name: nestling-runner-subagents
 workerSelector:
   matchLabels:
     workload: nestling-runner
 containers:
 - name: runner
-  image: localhost:5001/nestling-runner@sha256:999c8b838988932a78943054ef0586d46230d7e74206e02b871b7246a4067a6f
+  image: localhost:5001/nestling-runner@sha256:09930c6ef4377de863b2ddb869d857709bdb987b2c7072d3ebbc56518cfa049c
   command:
   - python3
   - /opt/nestling/runner.py

@@ -30,5 +30,6 @@ configMapGenerator:
       - dashboards/substrate.json
       - dashboards/nestling-jobs.json
       - dashboards/nestling-logs.json
+      - dashboards/nestling-trace.json
     options:
       disableNameSuffixHash: true

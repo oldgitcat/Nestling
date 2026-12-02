@@ -52,6 +52,10 @@ JSON_START = re.compile(r"[{\[]")
 BUILTIN_EXTENSIONS = ("developer",)
 TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
 TOOL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+SUBAGENT_SESSION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+SUBAGENT_RUNNING = re.compile(r"Running subagent ([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})(?: \(|$)")
+SUBAGENT_COMPLETED = re.compile(r"Subagent ([A-Za-z0-9_][A-Za-z0-9_.-]{0,63}) completed")
+DELEGATED_TO = re.compile(r"Delegated to subagent ([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})\b")
 SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 SKILL_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}")
 MAX_TOOLS = 64
@@ -309,6 +313,14 @@ def sanitize_telemetry(value: object) -> dict:
         }
         if name == "load_skill":
             entry.update(skill_fields(tool, "skill", "skill_version"))
+        if name == "delegate":
+            if session := identifier(tool.get("subagent_session_id"), SUBAGENT_SESSION):
+                entry["subagent_session_id"] = session
+            if isinstance(tool.get("subagent_foreground"), bool):
+                entry["subagent_foreground"] = tool["subagent_foreground"]
+            for key in ("subagent_started_at", "subagent_ended_at"):
+                if (stamp := timestamp(tool.get(key))) is not None:
+                    entry[key] = stamp
         tools.append(entry)
     skills = [
         fields for item in as_list(value.get("skills_configured"))[:MAX_SKILLS]
@@ -399,15 +411,54 @@ def response_status(result: dict) -> str:
     return "unknown"
 
 
+def subagent_notification(part: dict) -> tuple[str, str] | None:
+    """Return (\"start\"|\"end\", session_id) for goose subagent notifications."""
+    if part.get("type") != "systemNotification" or part.get("notificationType") != "inlineMessage":
+        return None
+    msg = part.get("msg")
+    if not isinstance(msg, str):
+        return None
+    if match := SUBAGENT_RUNNING.match(msg):
+        return "start", match.group(1)
+    if match := SUBAGENT_COMPLETED.fullmatch(msg):
+        return "end", match.group(1)
+    return None
+
+
+def subagent_session(result: dict) -> tuple[str | None, bool | None]:
+    """Extract the session id and foreground flag from a delegate tool result."""
+    value = as_dict(result.get("value"))
+    meta = as_dict(value.get("_meta"))
+    session = identifier(meta.get("subagent_session_id"), SUBAGENT_SESSION)
+    if session is None:
+        for content in as_list(value.get("content")):
+            text = as_dict(content).get("text")
+            if isinstance(text, str):
+                if match := DELEGATED_TO.search(text):
+                    if identified := identifier(match.group(1), SUBAGENT_SESSION):
+                        session = identified
+                        break
+    foreground = meta.get("foreground_subagent")
+    return session, foreground if isinstance(foreground, bool) else None
+
+
 def extract_telemetry(payload: dict, skills: list) -> dict:
     tools = []
     pending = {}
+    subagent_times: dict[str, dict[str, int]] = {}
     versions = {skill["name"]: skill.get("version") for skill in skills}
     for message in as_list(payload.get("messages")):
         message = as_dict(message)
         created = timestamp(message.get("created"))
         for part in as_list(message.get("content")):
             part = as_dict(part)
+            if notification := subagent_notification(part):
+                event, session = notification
+                if SUBAGENT_SESSION.fullmatch(session):
+                    times = subagent_times.setdefault(session, {})
+                    if created is not None:
+                        times[event] = created
+                continue
             call_id = part.get("id")
             if not isinstance(call_id, str) or not 0 < len(call_id) <= 256:
                 continue
@@ -442,6 +493,19 @@ def extract_telemetry(payload: dict, skills: list) -> dict:
                 if tool is not None:
                     tool["status"] = response_status(result)
                     tool["ended_at"] = created
+                    if tool["name"] == "delegate":
+                        session, foreground = subagent_session(result)
+                        if session is not None:
+                            tool["subagent_session_id"] = session
+                        if foreground is not None:
+                            tool["subagent_foreground"] = foreground
+    for tool in tools:
+        if session := tool.get("subagent_session_id"):
+            times = subagent_times.get(session, {})
+            if "start" in times:
+                tool["subagent_started_at"] = times["start"]
+            if "end" in times:
+                tool["subagent_ended_at"] = times["end"]
     return {"tools": tools, "skills_configured": skills, "usage": token_usage(payload.get("metadata"))}
 
 

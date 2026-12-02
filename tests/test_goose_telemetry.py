@@ -84,6 +84,55 @@ class GooseTelemetryTests(unittest.TestCase):
             "usage": {"input_tokens": 21, "output_tokens": 5, "total_tokens": 26},
         })
 
+    def test_delegate_extracts_subagent_session_and_timing(self):
+        payload = {"messages": [
+            message("assistant", EPOCH, request("d", "delegate", instructions="private")),
+            message("assistant", EPOCH + 1, {
+                "type": "systemNotification", "notificationType": "inlineMessage",
+                "msg": "Running subagent s1 (private task)",
+            }),
+            message("assistant", EPOCH + 2, {
+                "type": "systemNotification", "notificationType": "inlineMessage",
+                "msg": "Subagent s1 completed",
+            }),
+            message("user", EPOCH + 3, response("d", {
+                "status": "success",
+                "value": {"isError": False, "_meta": {
+                    "subagent_session_id": "s1", "foreground_subagent": True,
+                }},
+            })),
+        ]}
+        summary = agent.extract_telemetry(payload, [])
+        self.assertEqual(summary["tools"], [{
+            "name": "delegate", "status": "ok",
+            "started_at": EPOCH, "ended_at": EPOCH + 3,
+            "subagent_session_id": "s1", "subagent_foreground": True,
+            "subagent_started_at": EPOCH + 1, "subagent_ended_at": EPOCH + 2,
+        }])
+        self.assertEqual(agent.sanitize_telemetry(summary), summary)
+        self.assertNotIn("private", json.dumps(summary))
+
+    def test_delegate_falls_back_to_response_text_and_drops_forged_fields(self):
+        payload = {"messages": [
+            message("assistant", EPOCH, request("d", "delegate", instructions="private")),
+            message("user", EPOCH + 1, response("d", {
+                "status": "success",
+                "value": {"isError": False, "content": [
+                    {"type": "text", "text": "Delegated to subagent s2"},
+                ]},
+            })),
+        ]}
+        summary = agent.extract_telemetry(payload, [])
+        self.assertEqual(summary["tools"][0]["subagent_session_id"], "s2")
+        sanitized = agent.sanitize_telemetry({"tools": [{
+            "name": "delegate", "status": "ok",
+            "subagent_session_id": "bad\nid", "subagent_foreground": "yes",
+            "subagent_started_at": True,
+        }]})
+        self.assertNotIn("subagent_session_id", sanitized["tools"][0])
+        self.assertNotIn("subagent_foreground", sanitized["tools"][0])
+        self.assertNotIn("subagent_started_at", sanitized["tools"][0])
+
     def test_malformed_events_do_not_prove_activation(self):
         payload = {"messages": [
             None,

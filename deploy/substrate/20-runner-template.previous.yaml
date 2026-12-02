@@ -1,13 +1,13 @@
 # Previous runner template for rollback. Not applied by the default command.
 metadata:
   atespace: nestling
-  name: nestling-runner-tracing
+  name: nestling-runner-logs3
 workerSelector:
   matchLabels:
     workload: nestling-runner
 containers:
 - name: runner
-  image: localhost:5001/nestling-runner@sha256:ac38f5fa987e68530839e4381c8558f216bceddb4f5590d0c59ab2b904cff769
+  image: localhost:5001/nestling-runner@sha256:999c8b838988932a78943054ef0586d46230d7e74206e02b871b7246a4067a6f
   command:
   - python3
   - /opt/nestling/runner.py

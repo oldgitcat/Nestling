@@ -58,10 +58,10 @@ class Config:
     job_retention_days: int = 30
     job_concurrency: int = 2
 
-    # Browser-facing Grafana link for per-job logs. Empty hides the buttons.
+    # Browser-facing Grafana link for per-job logs and traces. Empty hides the
+    # buttons.
     grafana_url: str = "http://127.0.0.1:3000"
     grafana_logs_dashboard: str = "nestling-logs"
-    jaeger_url: str = "http://127.0.0.1:16686"
 
     @property
     def _model_url(self) -> ParseResult:
@@ -127,7 +127,6 @@ def load_config() -> Config:
         job_concurrency=_env_int("NESTLING_JOB_CONCURRENCY", 2),
         grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:3000"),
         grafana_logs_dashboard=_env("NESTLING_GRAFANA_LOGS_DASHBOARD", "nestling-logs"),
-        jaeger_url=_env("NESTLING_JAEGER_URL", "http://127.0.0.1:16686"),
     )
     _validate(cfg)
     return cfg
@@ -168,7 +167,3 @@ def _validate(cfg: Config) -> None:
         parsed = urlparse(cfg.grafana_url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("NESTLING_GRAFANA_URL must be an http(s) URL")
-    if cfg.jaeger_url:
-        parsed = urlparse(cfg.jaeger_url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError("NESTLING_JAEGER_URL must be an http(s) URL")

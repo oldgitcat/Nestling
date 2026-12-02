@@ -34,7 +34,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 if __name__ == "__main__" and not __package__:  # Image entrypoint: python3 runner.py.
     from agent import BUILTIN_EXTENSIONS, sanitize_telemetry, validated_traceparent
 else:
-    from runner.agent import BUILTIN_EXTENSIONS, sanitize_telemetry, validated_traceparent
+    from runner.agent import (
+        BUILTIN_EXTENSIONS,
+        sanitize_telemetry,
+        validated_traceparent,
+    )
 
 WORKSPACE = os.environ.get("NESTLING_WORKSPACE", "/workspace")
 INPUT_DIR = os.path.join(WORKSPACE, "input")

@@ -13,8 +13,8 @@ data:
 
   # Substrate
   NESTLING_ATESPACE: "nestling"
-  NESTLING_RUNNER_TEMPLATE: "nestling-runner-logs3"
-  NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:999c8b838988932a78943054ef0586d46230d7e74206e02b871b7246a4067a6f"
+  NESTLING_RUNNER_TEMPLATE: "nestling-runner-subagents"
+  NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:09930c6ef4377de863b2ddb869d857709bdb987b2c7072d3ebbc56518cfa049c"
   NESTLING_SUBSTRATE_NAMESPACE: "ate-system"
 
   # Model endpoint (reached from the sandbox through the Substrate egress
@@ -33,11 +33,11 @@ data:
   # it to Loki; the sandbox has no route to Loki. Empty disables the relay.
   NESTLING_LOKI_URL: "http://loki.telemetry.svc.cluster.local:3100"
 
-  # Browser-facing link for per-job logs. The app only renders the URL; the
-  # browser reaches Grafana through the port-forward documented in OPERATIONS.
+  # Browser-facing links for per-job logs and traces. The app only renders the
+  # URLs; the browser reaches Grafana through the port-forward documented in
+  # OPERATIONS.
   NESTLING_GRAFANA_URL: "http://127.0.0.1:3000"
   NESTLING_GRAFANA_LOGS_DASHBOARD: "nestling-logs"
-  NESTLING_JAEGER_URL: "http://127.0.0.1:16686"
 
   # Limits
   NESTLING_JOB_CONCURRENCY: "2"

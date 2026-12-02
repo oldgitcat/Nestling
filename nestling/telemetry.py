@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,15 @@ def _message_time(value, start: int, end: int, fallback: int) -> int:
     if type(value) is not int or not 0 < value < 10**11:
         return fallback
     return min(end, max(start, value * NS))
+
+
+TRACE_DASHBOARD = "nestling-trace"
+
+
+def grafana_trace_url(base_url: str, trace_id: str) -> str:
+    """Open one Tempo trace in the dedicated Grafana trace dashboard."""
+    query = urlencode({"var-trace_id": trace_id, "from": "now-14d", "to": "now"})
+    return f"{base_url.rstrip('/')}/d/{TRACE_DASHBOARD}?{query}&kiosk"
 
 
 def job_payload(job_id: str, start: int, end: int, state: str, report=None, *, model: str = "") -> dict:
@@ -113,14 +123,34 @@ def job_payload(job_id: str, start: int, end: int, state: str, report=None, *, m
         span_end = _message_time(item.get("ended_at"), span_start, end, span_start)
         # Goose has message timestamps at second precision, no tool execution timer.
         attrs["goose.tool.timing"] = "message_timestamps" if type(item.get("started_at")) is int and type(item.get("ended_at")) is int else "not_reported"
+        span_id = hashlib.sha256(f"{trace_id}:tool:{index}".encode()).hexdigest()[:16]
         spans.append({
             "traceId": trace_id, "parentSpanId": parent,
-            "spanId": hashlib.sha256(f"{trace_id}:tool:{index}".encode()).hexdigest()[:16],
+            "spanId": span_id,
             "name": "goose.skill.load" if skill else "goose.tool", "kind": 1,
             "startTimeUnixNano": str(span_start), "endTimeUnixNano": str(span_end),
             "attributes": _attributes(attrs),
             "status": {"code": 2 if outcome == "error" else 1 if outcome == "ok" else 0},
         })
+        if tool == "delegate" and (subagent := _identifier(item.get("subagent_session_id"))):
+            sub_start = _message_time(item.get("subagent_started_at"), start, end, span_start)
+            sub_end = _message_time(item.get("subagent_ended_at"), start, end, end)
+            completed = item.get("subagent_ended_at") is not None
+            sub_outcome = "error" if outcome == "error" else "completed" if completed else "unknown"
+            sub_attrs = {
+                "goose.subagent.session_id": subagent,
+                "goose.subagent.outcome": sub_outcome,
+            }
+            if isinstance(item.get("subagent_foreground"), bool):
+                sub_attrs["goose.subagent.foreground"] = "true" if item["subagent_foreground"] else "false"
+            spans.append({
+                "traceId": trace_id, "parentSpanId": span_id,
+                "spanId": hashlib.sha256(f"{trace_id}:subagent:{subagent}".encode()).hexdigest()[:16],
+                "name": "goose.subagent", "kind": 1,
+                "startTimeUnixNano": str(sub_start), "endTimeUnixNano": str(max(sub_start, sub_end)),
+                "attributes": _attributes(sub_attrs),
+                "status": {"code": 2 if sub_outcome == "error" else 1 if sub_outcome == "completed" else 0},
+            })
     return {"resourceSpans": [{
         "resource": {"attributes": _attributes({"service.name": "nestling"})},
         "scopeSpans": [{"scope": {"name": "nestling.workflow"}, "spans": spans}],

@@ -42,18 +42,35 @@ def test_missing_links_do_not_render_href_none():
     html = TEMPLATES.get_template("index.html").render(
         jobs=[job],
         logs_url_for=lambda _job_id: None,
-        jaeger_url_for=lambda _job_id: None,
+        trace_url_for=lambda _job_id: None,
         excerpt=lambda text: text,
     )
     assert 'href="None"' not in html
-    assert ">Jaeger</a>" not in html
+    assert ">Trace</a>" not in html
+
+
+def test_trace_link_uses_the_grafana_url():
+    job = {
+        "id": "job-1",
+        "instruction": "test",
+        "status": "succeeded",
+        "created_at": datetime.now(timezone.utc),
+    }
+    html = TEMPLATES.get_template("index.html").render(
+        jobs=[job],
+        logs_url_for=lambda _job_id: None,
+        trace_url_for=lambda _job_id: "http://grafana/d/nestling-trace?var-trace_id=x",
+        excerpt=lambda text: text,
+    )
+    assert 'href="http://grafana/d/nestling-trace?var-trace_id=x"' in html
+    assert ">Trace</a>" in html
 
 
 def test_index_does_not_reload_the_whole_page_during_editing():
     html = TEMPLATES.get_template("index.html").render(
         jobs=[],
         logs_url_for=lambda _job_id: None,
-        jaeger_url_for=lambda _job_id: None,
+        trace_url_for=lambda _job_id: None,
         excerpt=lambda text: text,
     )
     assert 'http-equiv="refresh"' not in html

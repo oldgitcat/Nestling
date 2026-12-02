@@ -215,12 +215,12 @@ def create_app(services: Services | None = None) -> FastAPI:
         base = config.grafana_url.rstrip("/")
         return f"{base}/d/{config.grafana_logs_dashboard}?{query}"
 
-    def job_jaeger_url(job_id) -> str | None:
-        """Jaeger trace URL; the trace id is deterministic for a job."""
-        if not config.jaeger_url or not os.environ.get("NESTLING_OTLP_TRACES_URL"):
+    def job_trace_url(job_id) -> str | None:
+        """Grafana Tempo trace URL; the trace id is deterministic for a job."""
+        if not config.grafana_url or not os.environ.get("NESTLING_OTLP_TRACES_URL"):
             return None
         trace_id, _ = telemetry.trace_ids(str(job_id))
-        return f"{config.jaeger_url.rstrip('/')}/trace/{trace_id}"
+        return telemetry.grafana_trace_url(config.grafana_url, trace_id)
 
     def job_or_404(job_id: str) -> dict:
         try:
@@ -338,7 +338,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             "index.html",
             jobs=jobs,
             logs_url_for=job_logs_url,
-            jaeger_url_for=job_jaeger_url,
+            trace_url_for=job_trace_url,
             q=q,
             status=status,
             limit=limit,
@@ -371,7 +371,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             cancellable=job["status"] in {jobs.QUEUED, jobs.STARTING, jobs.RUNNING},
             active=job["status"] in {jobs.QUEUED, jobs.STARTING, jobs.RUNNING, jobs.PUBLISHING},
             logs_url=job_logs_url(job["id"]),
-            jaeger_url=job_jaeger_url(job["id"]),
+            trace_url=job_trace_url(job["id"]),
             trace_id=telemetry.trace_ids(str(job["id"]))[0],
         )
 

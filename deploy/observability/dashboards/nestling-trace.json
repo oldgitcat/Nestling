@@ -1,0 +1,42 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "tempo", "uid": "tempo" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 24, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {},
+      "targets": [
+        { "refId": "A", "queryType": "traceId", "query": "$trace_id", "limit": 20 }
+      ],
+      "title": "Trace",
+      "type": "traces"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 41,
+  "tags": ["nestling"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": false, "text": "", "value": "" },
+        "hide": 0,
+        "label": "Trace ID",
+        "name": "trace_id",
+        "options": [{ "selected": true, "text": "", "value": "" }],
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": { "from": "now-14d", "to": "now" },
+  "timezone": "browser",
+  "title": "Nestling Trace",
+  "uid": "nestling-trace",
+  "version": 1
+}

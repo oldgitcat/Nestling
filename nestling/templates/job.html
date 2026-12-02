@@ -13,8 +13,8 @@
       {% if logs_url %}
       <a class="button secondary" href="{{ logs_url }}" target="_blank" rel="noopener">Logs</a>
       {% endif %}
-      {% if jaeger_url %}
-      <a class="button secondary" href="{{ jaeger_url }}" target="_blank" rel="noopener">Trace</a>
+      {% if trace_url %}
+      <a class="button secondary" href="{{ trace_url }}" target="_blank" rel="noopener">Trace</a>
       {% endif %}
       {% if cancellable %}
       <form method="post" action="/jobs/{{ job.id }}/cancel">

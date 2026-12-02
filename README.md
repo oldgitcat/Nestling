@@ -26,7 +26,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 - Dauerhafte DBOS-Workflows, Abbruch, Timeout, Cleanup und Reaper.
 - **Zwei Jobs gleichzeitig** (`NESTLING_JOB_CONCURRENCY`, Default 2); weitere
   Jobs warten in der Queue. Ein Burst von 100 Jobs startet keine 100 VMs.
-- Live-Transkripte in Loki, per-Job-Buttons für Logs und Jaeger-Traces.
+- Live-Transkripte in Loki, per-Job-Buttons für Logs und Grafana-Tempo-Traces.
+- `delegate`-Subagents als eigene `goose.subagent`-Spans unter dem Job-Trace.
 - Readiness-/Liveness-Probes, Prometheus-Metriken, Reaper-Leader-Lock,
   Job-Retention und paginierte Jobs mit Suche.
 - Traces von App, agentgateway und Substrate über einen OTel-Collector nach
@@ -119,7 +120,7 @@ Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 - **Jobliste:** Status, Logs- und Trace-Link pro Job.
 - **Jobdetails:** Eingaben, finale Antwort, Ergebnisdateien, Abbruch.
 - **Live-Logs:** öffnet das Grafana-Dashboard `Nestling Logs` mit der Job-ID.
-- **Jaeger-Trace:** öffnet den Trace über die deterministische Job-Trace-ID.
+- **Trace:** öffnet den Job-Trace im Grafana-Dashboard `Nestling Trace`.
 
 ### API
 
@@ -158,14 +159,13 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_MODEL_BASE_URL` | OpenAI-kompatibler Endpunkt (agentgateway) |
 | `NESTLING_MODEL_ID` | Modell-ID, aktuell `google/gemini-2.5-flash-lite` |
 | `NESTLING_MODEL_CREDENTIAL_URI` | Nur für HTTPS-Credential-Injection |
-| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-logs3` |
+| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-subagents` |
 | `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
 | `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
 | `NESTLING_LOKI_URL` | Loki-Push für Live-Logs; leer deaktiviert |
 | `NESTLING_JOB_RETENTION_DAYS` | Aufbewahrung terminaler Jobs und Artefakte; `0` deaktiviert |
-| `NESTLING_GRAFANA_URL` | Browser-URL für Logs-Buttons |
-| `NESTLING_JAEGER_URL` | Browser-URL für Jaeger-Trace-Buttons |
+| `NESTLING_GRAFANA_URL` | Browser-URL für Logs- und Trace-Buttons |
 | `NESTLING_OTLP_TRACES_URL` | OTLP-Endpunkt des Collectors |
 
 Die vollständige Liste inklusive Datei- und Ausgabelimits steht in
@@ -189,12 +189,13 @@ Grafana-Dashboards:
 - **Agentgateway:** Requests, Latenz, Tokens, LLM-Traces.
 - **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler.
 - **Nestling Jobs:** Job-Traces in Tempo.
-- **Nestling Logs:** goose-Transkript und stderr, 1-s-Refresh, Jaeger-Link.
+- **Nestling Trace:** einzelner Job-Trace per Trace-ID.
+- **Nestling Logs:** goose-Transkript und stderr, 1-s-Refresh.
 
 Alle Traces laufen über den OTel-Collector und werden nach **Jaeger und
-Tempo** exportiert. Grafana nutzt Tempo, weil Jaeger 2.22 die von Grafana
-erwartete Legacy-Query-API nicht mehr anbietet; die Dashboards und die
-Job-Seite verlinken stattdessen die Jaeger-UI.
+Tempo** exportiert. Grafana und die Job-Seite nutzen Tempo, weil Jaeger 2.22
+die von Grafana erwartete Legacy-Query-API nicht mehr anbietet. Jaeger bleibt
+als optionale zweite Trace-UI verfügbar.
 
 ## Sicherheit und Betriebsgrenze
 
@@ -231,7 +232,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **76 passed** (plus 15 Subtests). Abgedeckt sind unter
+Aktueller Stand: **81 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.

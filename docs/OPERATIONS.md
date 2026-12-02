@@ -293,9 +293,10 @@ Es gibt keinen Import alter Jaeger-Traces und keine automatische
 Ende-zu-Ende-Korrelation zwischen Substrate und Nestling; Nestling korreliert
 seine Jobs per `traceparent` mit den LLM-Aufrufen von goose.
 
-Die Dashboards **Nestling Jobs**, **Nestling Logs** und **Substrate** haben
-oben einen **Jaeger UI**-Link (`http://127.0.0.1:16686`). Er ist wie die
-übrigen UI-Links browser-seitig und setzt den Jaeger-Port-Forward voraus.
+Grafana ist die primäre Trace-UI. Die Dashboards **Nestling Jobs**,
+**Nestling Trace** und **Substrate** nutzen Tempo; **Nestling Logs** nutzt
+Loki. Jaeger bleibt als optionale zweite UI unter `http://127.0.0.1:16686`
+erreichbar; die Job-Seite verlinkt direkt in das Dashboard **Nestling Trace**.
 
 #### Goose-Skills im Job-Trace
 
@@ -319,6 +320,30 @@ für die sofortige Ansicht bleibt Jaeger verfügbar.
   nicht exportiert. Die MicroVM bekommt keine weitere Egress-Freigabe.
   Ohne vollständiges Goose-JSON, z. B. bei einem Prozessabbruch, können
   die jeweiligen Skill-, Tool- und Token-Angaben fehlen.
+
+#### Subagents im Job-Trace
+
+Goose kann Arbeit über das `delegate`-Tool an Subagents geben. Nestling
+erkennt den Delegationsaufruf und den Subagent-Status und hängt einen
+`goose.subagent`-Span unter den zugehörigen `goose.tool`-Span:
+
+```text
+nestling.job
+└── goose.tool (delegate)
+    └── goose.subagent (session_id, outcome, foreground)
+```
+
+Der Span trägt die Subagent-Session-ID, den Status (`completed`, `error` oder
+`unknown`) und die Zeitfenster aus den Goose-Systemnachrichten. Die
+Delegations-Instruktionen selbst werden nicht in Tempo exportiert.
+
+Wichtig: Der `goose run --output-format stream-json`-Hauptstrom enthält nur
+die Delegations-Hülle und Statusmeldungen, nicht die einzelnen Tool-Aufrufe
+des Subagents. Dessen interne Schritte sind daher aktuell nicht als eigene
+Child-Spans sichtbar; sie tauchen auch nicht im Roh-Transkript in Loki auf,
+wenn Goose sie nicht selbst dort ausgibt. LLM-Aufrufe des Subagents laufen
+über denselben `traceparent` und erscheinen als `agentgateway`-Spans im
+selben Job-Trace, sind aber nicht dem Subagent-Span zugeordnet.
 
 #### Live-Logs in Loki
 
@@ -384,11 +409,13 @@ kubectl -n nestling port-forward svc/nestling-app 8080:8080
 
 UI: <http://127.0.0.1:8080> — Auftrag eintippen, optional Dateien anhängen.
 Jeder Job in der Liste und auf der Detailseite hat einen **Live-Logs/Logs**-Button
-und einen **Jaeger-Trace**-Button. Der Logs-Button öffnet das Grafana-Dashboard
-`Nestling Logs` mit `var-job_id=<job-id>` und 1-s-Refresh; der Jaeger-Button
-öffnet den Trace über die deterministische Job-Trace-ID. Voraussetzung ist der
-Grafana-/Jaeger-Port-Forward; die Basis-URLs kommen aus `NESTLING_GRAFANA_URL`
-und `NESTLING_JAEGER_URL`.
+und einen **Trace**-Button. Der Logs-Button öffnet das Grafana-Dashboard
+`Nestling Logs` mit `var-job_id=<job-id>` und 1-s-Refresh; der Trace-Button
+öffnet das Dashboard `Nestling Trace` mit `var-trace_id=<trace-id>` über die
+deterministische Job-Trace-ID. Voraussetzung ist der Grafana-Port-Forward; die
+Basis-URL kommt aus `NESTLING_GRAFANA_URL`. Grafana erlaubt anonymes Lesen,
+damit die Links ohne Login funktionieren; Änderungen brauchen weiterhin
+`admin`/`admin`.
 
 API:
 
@@ -509,7 +536,7 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Jobs-UI:** Liste und API unterstützen `q`, `status`, `limit` und `offset`.
   Die UI zeigt standardmäßig 50 Jobs; maximal 200 pro Seite.
 - **Trace-Korrelation:** Job-ID, deterministische Trace-ID, Loki-Labels und
-  Jaeger-Link sind in API und Jobdetail sichtbar.
+  Trace-Link sind in API und Jobdetail sichtbar.
 
 ## Tests
 
@@ -525,7 +552,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **76 passed** (plus 15 Subtests). Abgedeckt:
+Ergebnis (letzter Lauf): **81 passed** (plus 15 Subtests). Abgedeckt:
 Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
 Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
 erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`
@@ -568,9 +595,9 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
 - **Jaeger nicht als Grafana-Datasource**: Jaeger 2.22 bietet die
   Legacy-Query-API nicht mehr, die Grafanas Jaeger-Datasource erwartet. Die
   Grafana-Trace-Ansicht nutzt deshalb Tempo. Jaeger enthält dieselben Traces
-  und ist über die eigene UI sowie den **Jaeger-Trace**-Button pro Job
-  erreichbar. Tempo speichert auf dem `lgtm-data`-PVC (Traces überleben
-  Pod-Neustarts); Jaeger nutzt weiterhin `emptyDir`.
+  und ist über die eigene UI erreichbar. Tempo speichert auf dem
+  `lgtm-data`-PVC (Traces überleben Pod-Neustarts); Jaeger nutzt weiterhin
+  `emptyDir`.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki, Tempo,
   Prometheus und Grafana auf dem PVC `lgtm-data` (10 GiB, `local-path`).

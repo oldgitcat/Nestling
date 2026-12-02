@@ -7,15 +7,6 @@
   "timezone": "browser",
   "time": {"from": "now-2h", "to": "now"},
   "refresh": "30s",
-  "links": [
-    {
-      "title": "Jaeger UI",
-      "url": "http://127.0.0.1:16686",
-      "type": "link",
-      "targetBlank": true,
-      "icon": "external link"
-    }
-  ],
   "panels": [
     {
       "id": 1,

@@ -149,6 +149,12 @@ spec:
           env:
             - name: LGTM_READY_FILE
               value: /data/ready
+            # Trace and log links from the job page open without a login.
+            # Editing and settings still require admin/admin.
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: "true"
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: Viewer
             - name: GF_SECURITY_ADMIN_USER
               value: admin
             - name: GF_SECURITY_ADMIN_PASSWORD
