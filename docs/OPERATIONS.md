@@ -419,6 +419,15 @@ deaktiviert Relay, GUI-Transkript und Grafana-Archiv. `--debug` für
 vollständige Tool-Responses ist optional und wird im ActorTemplate über
 `NESTLING_GOOSE_DEBUG=1` gesetzt. Standard ist aus.
 
+**Sicherheitsmodell des Transkripts:** Der Relay ist ein Pull aus der Sandbox
+über den bestehenden Runner-Kanal. Die Sandbox erhält dadurch **keine** Route
+zu Loki, S3, Postgres oder Kubernetes und keine App-Credentials. Sie bestimmt
+nur den Inhalt ihrer eigenen Logdateien; die App behandelt das als
+untrusted Daten und escaped die HTML-Ausgabe. Die Isolationsgrenze bleibt die
+MicroVM (Kata + Cloud Hypervisor), nicht der Log-Kanal. Log-Inhalte können
+trotzdem irreführend sein (z. B. gefälschte Zeilen oder ANSI-Sequenzen) und
+sollten nicht als vertrauenswürdiges Audit-Log gelten.
+
 Das Transkript enthält Prompts, Tool-Argumente und Tool-Ergebnisse. Loki ist
 unauthentifiziert und nur im Cluster erreichbar; die Daten nicht nach außen
 exportieren. Der Relay ist best-effort: Bei einem Loki-Ausfall läuft der Job
