@@ -61,65 +61,12 @@
       "repeatDirection": "h",
       "targets": [
         {
-          "expr": "sum by (pod,namespace) (container_memory_working_set_bytes{image=\"\",namespace=~\"$namespace\"}) * on(pod, namespace) group_left(gateway_networking_k8s_io_gateway_name) agentgateway_build_info{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\"}",
+          "expr": "sum by (pod,namespace) (agentgateway_cgroup_working_set{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\"})",
           "legendFormat": "{{namespace}}/{{pod}}",
           "refId": ""
         }
       ],
       "title": "Memory",
-      "transformations": [],
-      "transparent": false,
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "$datasource"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "fillOpacity": 10,
-            "gradientMode": "opacity",
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 10,
-        "w": 12,
-        "x": 12,
-        "y": 1
-      },
-      "interval": "5s",
-      "options": {
-        "legend": {
-          "calcs": [
-            "last",
-            "max",
-            "mean"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "sortBy": "Last",
-          "sortDesc": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "asc"
-        }
-      },
-      "repeatDirection": "h",
-      "targets": [
-        {
-          "expr": "sum by (pod,namespace) (irate(container_cpu_usage_seconds_total{image=\"\",namespace=~\"$namespace\"}[$__rate_interval]) * on(pod, namespace) group_left(gateway_networking_k8s_io_gateway_name) agentgateway_build_info{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\"})",
-          "legendFormat": "{{namespace}}/{{pod}}",
-          "refId": ""
-        }
-      ],
-      "title": "CPU",
       "transformations": [],
       "transparent": false,
       "type": "timeseries"
@@ -1065,37 +1012,37 @@
           "repeatDirection": "h",
           "targets": [
             {
-              "expr": "agentgateway_cgroup_usage{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_usage{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} usage",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_working_set{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_working_set{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} working set",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_anon{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_anon{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} anonymous",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_file{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_file{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} file",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_kernel{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_kernel{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} kernel",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_sock{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_sock{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} socket",
               "refId": ""
             },
             {
-              "expr": "agentgateway_cgroup_slab{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_cgroup_slab{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} slab",
               "refId": ""
             }
@@ -1149,32 +1096,32 @@
           "repeatDirection": "h",
           "targets": [
             {
-              "expr": "agentgateway_process_rss{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_rss{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} rss",
               "refId": ""
             },
             {
-              "expr": "agentgateway_process_pss{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_pss{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} pss",
               "refId": ""
             },
             {
-              "expr": "agentgateway_process_private_dirty{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_private_dirty{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} private dirty",
               "refId": ""
             },
             {
-              "expr": "agentgateway_process_private_clean{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_private_clean{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} private clean",
               "refId": ""
             },
             {
-              "expr": "agentgateway_process_shared_clean{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_shared_clean{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} shared clean",
               "refId": ""
             },
             {
-              "expr": "agentgateway_process_swap{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_process_swap{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} swap",
               "refId": ""
             }
@@ -1227,17 +1174,17 @@
           "repeatDirection": "h",
           "targets": [
             {
-              "expr": "agentgateway_tokio_num_workers{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_tokio_num_workers{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} workers",
               "refId": ""
             },
             {
-              "expr": "agentgateway_tokio_num_alive_tasks{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_tokio_num_alive_tasks{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} alive tasks",
               "refId": ""
             },
             {
-              "expr": "agentgateway_tokio_global_queue_depth{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
+              "expr": "agentgateway_tokio_global_queue_depth{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"}",
               "legendFormat": "{{namespace}}/{{pod}} global queue depth",
               "refId": ""
             }
@@ -1290,7 +1237,7 @@
           "repeatDirection": "h",
           "targets": [
             {
-              "expr": "sum by (tag) (agentgateway_build_info{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\",pod=~\"$pod\"})",
+              "expr": "sum by (tag) (agentgateway_build_info{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\",pod=~\"$pod\"})",
               "legendFormat": "{{tag}}",
               "refId": ""
             }
@@ -1378,6 +1325,7 @@
         "hide": 0,
         "id": "00000000-0000-0000-0000-000000000000",
         "includeAll": true,
+        "allValue": ".*",
         "label": "Namespace",
         "multi": true,
         "name": "namespace",
@@ -1398,10 +1346,11 @@
         "hide": 0,
         "id": "00000000-0000-0000-0000-000000000000",
         "includeAll": true,
+        "allValue": ".*",
         "label": "Gateway",
         "multi": true,
         "name": "gateway_name",
-        "query": "label_values(agentgateway_build_info{namespace=~\"$namespace\"},gateway_networking_k8s_io_gateway_name)",
+        "query": "label_values(agentgateway_build_info{namespace=~\"$namespace\"},gateway_name)",
         "refresh": 2,
         "skipUrlSync": false,
         "sort": 1,
@@ -1418,12 +1367,12 @@
         "hide": 2,
         "id": "00000000-0000-0000-0000-000000000000",
         "includeAll": true,
+        "allValue": ".*",
         "label": "Gateway Full Name",
         "multi": true,
         "name": "gateway",
-        "query": "query_result(label_join(agentgateway_build_info{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\"}, \"gateway\", \"/\", \"namespace\", \"gateway_networking_k8s_io_gateway_name\"))",
+        "query": "label_values(agentgateway_requests_total{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\"},gateway)",
         "refresh": 2,
-        "regex": "/.*gateway=\"([^\"]+).*/",
         "skipUrlSync": false,
         "sort": 1,
         "type": "query"
@@ -1439,12 +1388,12 @@
         "hide": 0,
         "id": "00000000-0000-0000-0000-000000000000",
         "includeAll": true,
+        "allValue": ".*",
         "label": "Pod",
         "multi": true,
         "name": "pod",
-        "query": "query_result(agentgateway_build_info{namespace=~\"$namespace\",gateway_networking_k8s_io_gateway_name=~\"$gateway_name\"})",
+        "query": "label_values(agentgateway_build_info{namespace=~\"$namespace\",gateway_name=~\"$gateway_name\"},pod)",
         "refresh": 2,
-        "regex": ".*pod=\"([^\"]+)\".*",
         "skipUrlSync": false,
         "sort": 1,
         "type": "query"
