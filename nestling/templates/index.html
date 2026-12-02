@@ -2,22 +2,48 @@
 {% block title %}Nestling — Jobs{% endblock %}
 {% block head %}{% endblock %}
 {% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">Job workspace</p>
+    <h1>Neue Aufträge, klare Ergebnisse.</h1>
+    <p class="lede">Starte einen isolierten Agenten-Job, verfolge den Status und lade Antwort und Ergebnisdateien direkt herunter.</p>
+  </div>
+  <span class="pill">MVP · intern</span>
+</section>
+
 <section class="card">
-  <h1>Neuer Auftrag</h1>
+  <div class="card-head">
+    <h2>Neuer Auftrag</h2>
+    <p class="hint">Ein Auftrag entspricht einer isolierten MicroVM.</p>
+  </div>
   <form method="post" action="/jobs" enctype="multipart/form-data">
-    <label for="instruction">Auftrag</label>
-    <textarea id="instruction" name="instruction" rows="4" required></textarea>
-    <label for="files">Dateien (optional)</label>
-    <input id="files" type="file" name="files" multiple>
-    <button type="submit">Job erstellen</button>
+    <div class="form-grid">
+      <div class="field">
+        <label for="instruction">Auftrag</label>
+        <textarea id="instruction" name="instruction" rows="5" required
+                  placeholder="Was soll der Agent erledigen?"></textarea>
+      </div>
+      <div class="field">
+        <label for="files">Dateien <span class="hint">(optional)</span></label>
+        <input id="files" type="file" name="files" multiple>
+        <p class="hint">Mehrere Dateien möglich. Uploads werden im isolierten Workspace bereitgestellt.</p>
+      </div>
+    </div>
+    <div class="form-actions">
+      <span class="hint">Die Ausführung startet nach dem Anlegen automatisch.</span>
+      <button type="submit">Job erstellen</button>
+    </div>
   </form>
 </section>
 
 <section class="card" id="jobs">
-  <h1>Jobs</h1>
+  <div class="card-head">
+    <h2>Jobs</h2>
+    <p class="hint">{{ jobs|length }} Einträge auf dieser Seite</p>
+  </div>
   <form method="get" action="/" class="filters">
-    <input type="search" name="q" value="{{ q or '' }}" placeholder="Auftrag durchsuchen">
-    <select name="status">
+    <input type="search" name="q" value="{{ q or '' }}" placeholder="Auftrag durchsuchen" aria-label="Auftrag durchsuchen">
+    <select name="status" aria-label="Status filtern">
       <option value="">Alle Status</option>
       {% for value in ("queued", "starting", "running", "publishing", "succeeded", "failed", "cancelled") %}
       <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ value }}</option>
@@ -27,43 +53,43 @@
     <button type="submit">Filtern</button>
   </form>
   {% if jobs %}
-  <table>
-    <thead>
-      <tr><th>ID</th><th>Auftrag</th><th>Status</th><th>Erstellt</th><th>Logs</th><th>Trace</th></tr>
-    </thead>
-    <tbody>
-      {% for job in jobs %}
-      <tr>
-        <td><a href="/jobs/{{ job.id }}">{{ job.id }}</a></td>
-        <td>{{ excerpt(job.instruction) }}</td>
-        <td><span class="status status-{{ job.status }}">{{ job.status }}</span></td>
-        <td>{{ job.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
-        <td>
-          {% set logs_url = logs_url_for(job.id) %}
-          {% if logs_url %}
-          <a href="{{ logs_url }}" target="_blank" rel="noopener">
-            {{ "Live-Logs" if job.status in ("queued", "starting", "running", "publishing") else "Logs" }}
-          </a>
-          {% else %}—{% endif %}
-        </td>
-        <td>
-          {% set jaeger_url = jaeger_url_for(job.id) %}
-          {% if jaeger_url %}
-          <a href="{{ jaeger_url }}" target="_blank" rel="noopener">Jaeger</a>
-          {% else %}—{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Auftrag</th><th>Status</th><th>Erstellt</th><th>Links</th></tr>
+      </thead>
+      <tbody>
+        {% for job in jobs %}
+        <tr>
+          <td>
+            <a class="job-id mono" href="/jobs/{{ job.id }}" title="{{ job.id }}">
+              {{ job.id|string|truncate(10, True, '…') }}
+            </a>
+          </td>
+          <td>{{ excerpt(job.instruction) }}</td>
+          <td><span class="status status-{{ job.status }}">{{ job.status }}</span></td>
+          <td>{{ job.created_at.strftime("%d.%m.%Y %H:%M") }}</td>
+          <td>
+            {% set logs_url = logs_url_for(job.id) %}
+            {% set jaeger_url = jaeger_url_for(job.id) %}
+            {% if logs_url %}<a href="{{ logs_url }}" target="_blank" rel="noopener">{{ "Live-Logs" if job.status in ("queued", "starting", "running", "publishing") else "Logs" }}</a>{% endif %}
+            {% if logs_url and jaeger_url %} · {% endif %}
+            {% if jaeger_url %}<a href="{{ jaeger_url }}" target="_blank" rel="noopener">Trace</a>{% endif %}
+            {% if not logs_url and not jaeger_url %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% else %}
-  <p>Noch keine Jobs.</p>
+  <p class="empty">Noch keine Jobs. Erstelle den ersten Auftrag oben.</p>
   {% endif %}
   {% if previous_url or next_url %}
-  <p class="pagination">
-    {% if previous_url %}<a href="{{ previous_url }}">Zurück</a>{% endif %}
-    {% if next_url %}<a href="{{ next_url }}">Weiter</a>{% endif %}
-  </p>
+  <nav class="pagination" aria-label="Seitennavigation">
+    {% if previous_url %}<a href="{{ previous_url }}">← Zurück</a>{% endif %}
+    {% if next_url %}<a href="{{ next_url }}">Weiter →</a>{% endif %}
+  </nav>
   {% endif %}
 </section>
 <script>
@@ -81,7 +107,6 @@
     }
 
     async function refreshJobs() {
-      // Never replace form state while it is being edited or contains files.
       const editing = [form, filters].some((element) => element && element.contains(document.activeElement));
       if (running || dirty || editing) {
         setTimeout(refreshJobs, 10000);

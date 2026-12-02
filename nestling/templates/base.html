@@ -9,11 +9,15 @@
 </head>
 <body>
   <header>
-    <a href="/" class="brand">Nestling</a>
-    <span class="note">internes Einzelbenutzersystem — nicht öffentlich erreichbar</span>
+    <a href="/" class="brand">
+      <span class="brand-mark" aria-hidden="true">N</span>
+      <span>Nestling</span>
+    </a>
+    <span class="note">Internes Einzelbenutzersystem · nicht öffentlich erreichbar</span>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
+  <footer>Nestling · isolierte Agenten-Jobs auf Agent Substrate</footer>
 </body>
 </html>

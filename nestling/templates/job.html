@@ -3,39 +3,40 @@
 {% block head %}{% if active %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <section class="card">
-  <h1>Job {{ job.id }}</h1>
-  <p><span class="status status-{{ job.status }}">{{ job.status }}</span></p>
-  {% if logs_url or jaeger_url %}
-  <p>
-    {% if logs_url %}
-    <a class="button" href="{{ logs_url }}" target="_blank" rel="noopener">
-      {{ "Live-Logs" if active else "Logs" }} in Grafana
-    </a>
-    {% endif %}
-    {% if jaeger_url %}
-    <a class="button secondary" href="{{ jaeger_url }}" target="_blank" rel="noopener">Jaeger-Trace</a>
-    {% endif %}
-  </p>
-  {% endif %}
-  <dl>
-    <dt>Erstellt</dt><dd>{{ job.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</dd>
-    <dt>Gestartet</dt><dd>{{ job.started_at.strftime("%Y-%m-%d %H:%M:%S") if job.started_at else "—" }}</dd>
-    <dt>Beendet</dt><dd>{{ job.ended_at.strftime("%Y-%m-%d %H:%M:%S") if job.ended_at else "—" }}</dd>
+  <div class="job-header">
+    <div>
+      <p class="eyebrow">Job-Detail</p>
+      <h1 class="mono">{{ job.id }}</h1>
+    </div>
+    <div class="actions">
+      <span class="status status-{{ job.status }}">{{ job.status }}</span>
+      {% if logs_url %}
+      <a class="button secondary" href="{{ logs_url }}" target="_blank" rel="noopener">Logs</a>
+      {% endif %}
+      {% if jaeger_url %}
+      <a class="button secondary" href="{{ jaeger_url }}" target="_blank" rel="noopener">Trace</a>
+      {% endif %}
+      {% if cancellable %}
+      <form method="post" action="/jobs/{{ job.id }}/cancel">
+        <button type="submit" class="danger">Abbrechen</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  <dl class="meta">
+    <dt>Erstellt</dt><dd>{{ job.created_at.strftime("%d.%m.%Y %H:%M:%S") }}</dd>
+    <dt>Gestartet</dt><dd>{{ job.started_at.strftime("%d.%m.%Y %H:%M:%S") if job.started_at else "—" }}</dd>
+    <dt>Beendet</dt><dd>{{ job.ended_at.strftime("%d.%m.%Y %H:%M:%S") if job.ended_at else "—" }}</dd>
     <dt>Laufzeitlimit</dt><dd>{{ job.timeout_seconds }} s</dd>
-    <dt>Modell</dt><dd>{{ job.model_id }}</dd>
-    <dt>Runtime</dt><dd>{{ job.runtime_ref or "—" }}</dd>
+    <dt>Modell</dt><dd class="mono">{{ job.model_id }}</dd>
+    <dt>Runtime</dt><dd class="mono">{{ job.runtime_ref or "—" }}</dd>
     <dt>Trace-ID</dt><dd class="mono">{{ trace_id }}</dd>
   </dl>
   {% if job.error %}
-  <div class="error">
-    <strong>Fehler{% if job.error_code %} ({{ job.error_code }}){% endif %}:</strong>
+  <div class="error" role="alert">
+    <strong>Fehler{% if job.error_code %} ({{ job.error_code }}){% endif %}</strong>
     <pre>{{ job.error }}</pre>
   </div>
-  {% endif %}
-  {% if cancellable %}
-  <form method="post" action="/jobs/{{ job.id }}/cancel">
-    <button type="submit" class="danger">Abbrechen</button>
-  </form>
   {% endif %}
 </section>
 
@@ -44,30 +45,38 @@
   <pre class="text">{{ job.instruction }}</pre>
 </section>
 
-<section class="card">
-  <h2>Eingabedateien</h2>
-  {% if inputs %}
-  <ul>
-    {% for a in inputs %}
-    <li><a href="/jobs/{{ job.id }}/artifacts/{{ a.id }}">{{ a.original_name }}</a> ({{ a.size_bytes }} B)</li>
-    {% endfor %}
-  </ul>
-  {% else %}<p>Keine.</p>{% endif %}
-</section>
+<div class="form-grid">
+  <section class="card">
+    <h2>Eingabedateien</h2>
+    {% if inputs %}
+    <ul class="file-list">
+      {% for a in inputs %}
+      <li>
+        <a href="/jobs/{{ job.id }}/artifacts/{{ a.id }}">{{ a.original_name }}</a>
+        <span class="size">{{ a.size_bytes }} B</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Keine Eingabedateien.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Ergebnisdateien</h2>
+    {% if outputs %}
+    <ul class="file-list">
+      {% for a in outputs %}
+      <li>
+        <a href="/jobs/{{ job.id }}/artifacts/{{ a.id }}">{{ a.original_name }}</a>
+        <span class="size">{{ a.size_bytes }} B</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Keine Ergebnisdateien.</p>{% endif %}
+  </section>
+</div>
 
 <section class="card">
   <h2>Finale Antwort</h2>
-  {% if job.final_answer %}<pre class="text">{{ job.final_answer }}</pre>{% else %}<p>—</p>{% endif %}
-</section>
-
-<section class="card">
-  <h2>Ergebnisdateien</h2>
-  {% if outputs %}
-  <ul>
-    {% for a in outputs %}
-    <li><a href="/jobs/{{ job.id }}/artifacts/{{ a.id }}">{{ a.original_name }}</a> ({{ a.size_bytes }} B)</li>
-    {% endfor %}
-  </ul>
-  {% else %}<p>Keine.</p>{% endif %}
+  {% if job.final_answer %}<pre class="text">{{ job.final_answer }}</pre>{% else %}<p class="empty">Noch keine Antwort.</p>{% endif %}
 </section>
 {% endblock %}
