@@ -263,7 +263,7 @@ docker/       app.Dockerfile und runner.Dockerfile
 nestling/     FastAPI, DBOS-Workflow, Adapter, Persistenz, Telemetrie
 runner/       HTTP-Runner und goose-Adapter (läuft in der MicroVM)
 deploy/       core/, substrate/, agentgateway/, observability/, examples/
-docs/         Betriebsanleitung
+docs/         Betriebs- und Air-Gap-Anleitung
 tests/        Unit-, API-, Deployment- und Telemetrie-Tests; support/ für Doubles
 substrate/    Lokaler Substrate-Checkout (gitignored)
 ```
@@ -301,6 +301,8 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 
 - [Betriebsanleitung](docs/OPERATIONS.md) – Build, Deployment, Secrets,
   Tracing, Logs, Fehlerdiagnose.
+- [Air-gapped Installation](docs/AIRGAPPED.md) – Images spiegeln, Bundle
+  schnüren und Nestling in einem Cluster ohne Internet installieren.
 - [Deployment-Übersicht](deploy/README.md) – Reihenfolge und was mit
   `kubectl apply` vs. `kubectl ate` angewendet wird.
 

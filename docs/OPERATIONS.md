@@ -495,6 +495,8 @@ Job-Transkripte kommen weiterhin über den App-Relay nach Loki.
 
 ## Deployment
 
+> Installation ohne Internetzugang: [AIRGAPPED.md](AIRGAPPED.md).
+
 Reihenfolge: Daten zuerst, dann die App (sie prüft Postgres und RustFS beim
 Start; bei Fehlschlag startet Kubernetes den Pod neu).
 

@@ -2,6 +2,8 @@
 
 ## Layout
 
+> Installation ohne Internetzugang: [docs/AIRGAPPED.md](../docs/AIRGAPPED.md).
+
 ```text
 deploy/
   core/          Namespace, PostgreSQL, RustFS, ConfigMap, RBAC, App
