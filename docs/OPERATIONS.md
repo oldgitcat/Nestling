@@ -387,6 +387,17 @@ Runner-Spans und Transcript sind Diagnosehilfen. Ein vollständiges,
 manipulationsfestes Audit bräuchte zusätzlich ein pro Job signiertes Token,
 das das Gateway prüft und im Span festhält.
 
+Agent Substrate kann diese Bindung bereits liefern: Eine `EgressPolicy`-Regel
+kann per `replaceHeaders` + `actorJwt` ein signiertes Actor-JWT in einen
+Header einsetzen. Das Token enthält `sub=actor/<atespace>/<name>` sowie
+`actor.ate.dev` mit `atespace`, `actorName` und `actorUID`; der Egress-Gateway
+mintet es über `MintActorJwt`, die Sandbox sieht den Signaturschlüssel nie.
+agentgateway kann das Token per `traffic.jwtAuthentication` prüfen und per
+`frontend.tracing.attributes` z. B. `jwt.sub` als Span-Attribut aufnehmen.
+Für die Prüfung braucht das Gateway den JWKS des Substrate-IdP (inline oder
+remote mit TLS-Vertrauen zum `idp`-Service); die Actor-JWT-Schlüsselrotation
+ist manuell. In Nestling ist dieser Pfad noch nicht aktiviert.
+
 #### Subagents im Job-Trace
 
 Goose kann Arbeit über das `delegate`-Tool an Subagents geben. Nestling
