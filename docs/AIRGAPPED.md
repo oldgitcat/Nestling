@@ -25,6 +25,38 @@ Registry-Infrastruktur sind Plattform-Voraussetzungen.
 > Cluster erwartet der Substrate-Installer für MicroVM-Assets GCS; siehe
 > [Variante B](#variante-b-generischer-kubernetes-cluster).
 
+## Was im Bundle liegt – und was nicht
+
+Im Bundle liegen:
+
+- **fertige Binaries**: `kubectl-ate`, `ate-setup`
+- **Quellarchive**: Nestling und Substrate (für Manifeste, nicht zum Kompilieren)
+- **alle Images** als OCI-Archive oder bereits in der internen Registry
+- **MicroVM-Assets**: Kata-Kernel, Rootfs, Cloud Hypervisor, virtiofsd
+- **Charts und CRDs**: Agentgateway, Gateway API
+- `SHA256SUMS`
+
+Im Air-Gap wird **nicht** kompiliert und **nicht** von GitHub geladen. Der
+Substrate-Quellcode dient nur dazu, dass `ate-setup` seine Manifeste findet.
+Das `ate-setup`-Binary ist vorher auf dem Internet-PC gebaut worden.
+
+`ate-setup`-Binary, Substrate-Quellarchiv und Substrate-Images müssen aus
+**demselben** Substrate-Stand stammen. Sonst passen Manifeste und Images
+nicht zusammen.
+
+Nicht im Bundle sind Plattform-Werkzeuge, die du vorher installierst oder
+mitnimmst:
+
+- Kubernetes, Container-Runtime, `kubectl`
+- `helm`, `skopeo`, `openssl`
+- bei kind: das `kind`-Binary und das `kindest/node`-Image
+- die interne Registry und der interne Modellendpunkt
+
+Der einzige Punkt, an dem Agent Substrate normalerweise noch GitHub anfasst,
+sind die MicroVM-Assets. Genau deshalb liegen sie unter
+`substrate/bin/microvm-assets` im Bundle. Fehlen sie, lädt `ate-setup` sie von
+GitHub nach – im Air-Gap schlägt das fehl.
+
 ## Überblick
 
 ```text
@@ -59,8 +91,11 @@ Repo + Substrate-Checkout
 ### Air-gapped Cluster
 
 - Kubernetes mit `kubectl`
+- `helm` für die Agentgateway-Charts
+- `skopeo` zum Laden der OCI-Archive (oder eine Registry, die die Archive direkt aufnimmt)
+- `openssl` für die Secrets
 - Für Variante A: `kind` und Docker auf der Air-Gap-Seite
-- Agent Substrate installiert (oder dessen Installationsartefakte)
+- Agent Substrate: wird in Abschnitt 7 aus dem Bundle installiert
 - Gateway API CRDs + agentgateway
 - MicroVM-Sandbox (Kata/Cloud Hypervisor) und Worker-Pool
 - Interne Registry, die von den Nodes und von `atelet` erreichbar ist
@@ -183,7 +218,9 @@ chmod +x "$BUNDLE/bin/kubectl-ate" "$BUNDLE/bin/ate-setup"
 
 `kubectl-ate` wird für den App-Build benötigt und ist später im App-Image
 enthalten. `ate-setup` brauchst du auf der Air-Gap-Seite für die
-Substrate-Installation; es muss dort nicht heruntergeladen werden.
+Substrate-Installation; es muss dort nicht heruntergeladen werden. Alle
+Go-Module und Build-Abhängigkeiten werden hier auf dem Internet-PC aufgelöst;
+die Binaries sind danach eigenständig.
 
 ### 3.3 App- und Runner-Image bauen
 
@@ -863,6 +900,8 @@ Prüfen:
 
 - [ ] `kubectl-ate` gebaut
 - [ ] `ate-setup` gebaut
+- [ ] `kubectl`, `helm`, `skopeo`, `openssl` für die Air-Gap-Seite mitgenommen
+- [ ] bei kind: `kind`-Binary und `kindest/node`-Image mitgenommen
 - [ ] App-Image gebaut
 - [ ] Runner-Image gebaut
 - [ ] App-/Runner-Images als Tar oder in der Registry
