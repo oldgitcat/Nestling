@@ -357,6 +357,31 @@ für die sofortige Ansicht bleibt Jaeger verfügbar.
   Ohne vollständiges Goose-JSON, z. B. bei einem Prozessabbruch, können
   die jeweiligen Skill-, Tool- und Token-Angaben fehlen.
 
+#### Vertrauensmodell der Traces
+
+Nicht alle Spans sind gleich belastbar:
+
+- **`agentgateway`-Spans** werden vom Gateway außerhalb der Sandbox erzeugt.
+  Die Sandbox kann sie nicht direkt fälschen. Sie zeigen die LLM-Aufrufe, die
+  das Gateway tatsächlich gesehen hat (Modell, Tokens, Latenz, Status,
+  Provider). Standardmäßig sind das Metadaten, nicht der komplette
+  Prompt-/Completion-Text.
+- **`nestling.job`**, **`goose.tool`**, **`goose.skill`** und
+  **`goose.subagent`** werden von App/Runner aus dem Goose-Transcript gebaut.
+  Der Runner läuft in der Sandbox; ein kompromittierter Agent kann diese
+  Angaben auslassen oder falsch berichten. Die App validiert Form und Grenzen,
+  aber nicht die Wahrheit.
+- **Loki-Transcript** ist ebenfalls selbstberichtet und kann gefälscht werden.
+- Das **`traceparent`** kommt von der App, wird aber im Sandbox-Prozess
+  verwendet. Ein kompromittierter Runner könnte eigene Modellaufrufe mit einem
+  anderen Trace-Header auslösen. Die Gateway-Metriken zählen diese Aufrufe
+  weiterhin, die Zuordnung zum Job-Trace kann aber brechen.
+
+Für Audit-Zwecke sind die Gateway-Spans und -Metriken die belastbarere Quelle;
+Runner-Spans und Transcript sind Diagnosehilfen. Ein vollständiges,
+manipulationsfestes Audit bräuchte zusätzlich ein pro Job signiertes Token,
+das das Gateway prüft und im Span festhält.
+
 #### Subagents im Job-Trace
 
 Goose kann Arbeit über das `delegate`-Tool an Subagents geben. Nestling
