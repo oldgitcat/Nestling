@@ -242,9 +242,9 @@ Actor-JWT-Schlüssel (`kubectl ate admin ... actor-id-jwt-pool`) muss er
 aktualisiert werden, sonst schlagen neue Jobs mit `401` fehl.
 
 **Rollback:** Ältere Runner-Templates senden den Platzhalter-Header nicht.
-Unter `Strict` bekommen sie `401`. Für einen Rollback auf ein älteres Template
-muss die JWT-Policy deshalb gleichzeitig auf `Optional` gesetzt oder entfernt
-werden.
+Unter `Strict` bekommen sie `401`. Der Betrieb bleibt immer `Strict`; ein
+Rollback ist nur mit einem Runner-Image möglich, das den Actor-Header sendet.
+Die JWT-Policy wird nicht auf `Optional` zurückgestellt.
 
 ### Fallback: Endpunkt ohne agentgateway
 

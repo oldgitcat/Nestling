@@ -277,8 +277,8 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 - Die agentgateway-JWT-Policy enthält den öffentlichen JWKS des
   Substrate-IdP als Inline-Snapshot. Nach einer Actor-JWT-Schlüsselrotation
   muss er aktualisiert werden. Ältere Runner-Templates ohne den
-  Actor-Platzhalter bekommen unter `Strict` `401`; Rollback erfordert
-  zusätzlich `Optional` oder das Entfernen der JWT-Policy.
+  Actor-Platzhalter bekommen unter `Strict` `401`; der Betrieb bleibt
+  `Strict`, ein Rollback braucht ein kompatibles Runner-Image.
 - Genau eine App-Replica, weil der Cleanup-Reaper nicht doppelt laufen darf.
   Mehr Replicas brauchen Leader-Election oder einen separaten Reaper.
 - Zwei Jobs gleichzeitig; weitere warten in der Queue. Die UI zeigt maximal
