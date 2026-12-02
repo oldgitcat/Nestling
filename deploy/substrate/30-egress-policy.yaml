@@ -4,8 +4,12 @@
 #   kubectl ate create egress-policy <actor> -a nestling -f ...
 #
 # Default: the model endpoint is agentgateway, reached over plain HTTP inside
-# the cluster. Only that one host and port are reachable; no credential is
-# involved, because agentgateway adds the provider key upstream.
+# the cluster. Only that one host and port are reachable. agentgateway adds the
+# provider key upstream; the egress gateway replaces the actor's placeholder
+# with a signed actor JWT for gateway authentication.
+#
+# Keep header name, audience and expiry in sync with
+# nestling/substrate.py and deploy/agentgateway/20-tracing.yaml.
 metadata:
   atespace: nestling
   name: default
@@ -16,6 +20,13 @@ rules:
       ports:
         numbers:
           - 80
+      effects:
+        replaceHeaders:
+          - header: X-Nestling-Actor
+            actorJwt:
+              audiences:
+                - agentgateway
+              expirationSeconds: 900
 #
 # Fallback for a direct https endpoint: the egress gateway intercepts TLS and
 # replaces the placeholder Authorization header with a credential it resolves

@@ -15,6 +15,6 @@ kubectl ate get actor-template -a nestling
   der `Strict`-JWT-Policy bekommt es `401`. Der Betrieb bleibt `Strict`; ein
   Rollback braucht ein Runner-Image, das den Actor-Header sendet.
 - `30-egress-policy.yaml` ist die Vorlage. Die App erzeugt pro Job eine eigene
-  Policy mit dem Modell-Host als einzigem Ziel.
+  Policy mit dem Modell-Host als einzigem Ziel und Actor-JWT-Injection.
 - Ein neuer Runner-Digest braucht einen **neuen Template-Namen**. Ein
   vorhandenes Template nicht mit einem anderen Image überschreiben.

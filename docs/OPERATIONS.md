@@ -123,7 +123,8 @@ kubectl ate get actor-template -a nestling   # GOLDEN TAG muss erscheinen
 
 Die Egress-Policy wird **pro Job-Actor** von der Anwendung gesetzt
 (`deploy/substrate/30-egress-policy.yaml` ist die Vorlage): nur der Host des
-Modellendpunkts auf dessen Port, sonst nichts. Details unter
+Modellendpunkts auf dessen Port, sonst nichts. Für agentgateway kommt die
+Actor-JWT-Injection hinzu. Details unter
 [Modellzugriff](#modellzugriff-über-agentgateway).
 
 ## Secrets und Konfiguration
@@ -170,9 +171,9 @@ MicroVM (goose) ──HTTP──▶ atenet-egress ──▶ agentgateway-proxy:8
   bleibt unverändert. Siehe „Anderer Modellanbieter“ unten.
 - Der Schlüssel wird von agentgateway als `Authorization: Bearer …` eingesetzt.
   Der Sandbox sendet nur den Platzhalter; weder App noch MicroVM kennen den Key.
-- Die Egress-Policy des Actors ist eine reine `http`-Regel auf
-  `agentgateway-proxy.agentgateway-system.svc.cluster.local:80` – kein
-  Credential, keine MITM-CA nötig.
+- Die Egress-Policy des Actors ist eine `http`-Regel auf
+  `agentgateway-proxy.agentgateway-system.svc.cluster.local:80` plus
+  Actor-JWT-Injection – kein Provider-Credential, keine MITM-CA nötig.
 
 Installation (idempotent):
 
@@ -237,9 +238,11 @@ Jeder LLM-Aufruf ist an das Substrate-Actor-JWT gebunden:
 - Ohne gültiges Token antwortet das Gateway mit `401`.
 
 Die Policy steht in `deploy/agentgateway/20-tracing.yaml`. Der Inline-JWKS ist
-ein öffentlicher Schlüsselsatz, aber ein **Snapshot**: Nach einer Rotation der
-Actor-JWT-Schlüssel (`kubectl ate admin ... actor-id-jwt-pool`) muss er
-aktualisiert werden, sonst schlagen neue Jobs mit `401` fehl.
+ein öffentlicher Schlüsselsatz, aber ein **Snapshot**: Auf einem neuen Cluster
+muss er aus `https://idp.ate-system.svc/openid/v1/jwks` übernommen werden, und
+nach einer Rotation der Actor-JWT-Schlüssel (`kubectl ate admin ...
+actor-id-jwt-pool`) muss er aktualisiert werden. Sonst schlagen neue Jobs mit
+`401` fehl.
 
 **Rollback:** Ältere Runner-Templates senden den Platzhalter-Header nicht.
 Unter `Strict` bekommen sie `401`. Der Betrieb bleibt immer `Strict`; ein
@@ -626,7 +629,9 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Metriken:** `/metrics` liefert Jobzahlen nach Status, älteste wartende
   Jobs, Cleanup-Fehler und terminale Jobs der letzten Stunde. Prometheus
   scrapt die App über die Pod-Annotationen; Alert-Regeln liegen in
-  `deploy/observability/nestling-rules.yml`.
+  `deploy/observability/nestling-rules.yml`. Ein Alertmanager ist nicht
+  installiert: Regeln sind in Prometheus/Grafana sichtbar, lösen aber keine
+  Benachrichtigungen aus.
 - **Retention:** `NESTLING_JOB_RETENTION_DAYS` entfernt terminale Jobs und
   ihre RustFS-Objekte nach Ablauf. `0` deaktiviert die Retention. Der Reaper
   löscht erst die Objekte und danach die Datenbankzeile.
@@ -684,7 +689,7 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
 | 1 | Job über die Oberfläche erstellt | ✅ UI + API; UI-Formular gerendert, API-Lauf ausgeführt |
 | 2 | Eingabedatei kommt im Runner an | ✅ |
 | 3 | Eigene MicroVM | ✅ `sandboxRuntime.sandboxClass: microvm` |
-| 4 | goose ruft Modellendpunkt auf | ✅ goose 1.60.2 im Sandbox → agentgateway → OpenRouter, Modell fest |
+| 4 | goose ruft Modellendpunkt auf | ✅ goose 1.60.2 im Sandbox → agentgateway → Beispiel-Provider; Modell/Provider konfigurierbar |
 | 5 | Antwort + `summary.txt` abrufbar | ✅ |
 | 6 | Status/Dateien nach Neustart erhalten | ✅ |
 | 7 | Abbruch und Timeout stoppen die Ausführung | ✅ Abbruch live; Timeout automatisiert |

@@ -27,7 +27,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 - Dauerhafte DBOS-Workflows, Abbruch, Timeout, Cleanup und Reaper.
 - **Zwei Jobs gleichzeitig** (`NESTLING_JOB_CONCURRENCY`, Default 2); weitere
   Jobs warten in der Queue. Ein Burst von 100 Jobs startet keine 100 VMs.
-- Live-Transkripte in Loki, per-Job-Buttons für Logs und Grafana-Tempo-Traces.
+- Live-Transkripte in der GUI, archiviert in Loki; per-Job-Buttons für
+  Grafana-Logs und Tempo-Traces.
 - `delegate`-Subagents als eigene `goose.subagent`-Spans unter dem Job-Trace.
 - Readiness-/Liveness-Probes, Prometheus-Metriken, Reaper-Leader-Lock,
   Job-Retention und paginierte Jobs mit Suche.
@@ -293,7 +294,8 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 - goose ist mit ca. 204 MB im Runner-Image enthalten; der erste Pull ist
   entsprechend groß.
 - Tool-Calling ist Pflicht; Modelle ohne Function-Calling funktionieren nicht.
-- Internet ist für agentgateway nötig (TLS zu OpenRouter).
+- Internet ist für agentgateway nötig (TLS zum konfigurierten Provider, im
+  Beispiel OpenRouter).
 
 ## Dokumentation
 

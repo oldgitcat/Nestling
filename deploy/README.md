@@ -67,6 +67,11 @@ Substrate-API:
    kubectl apply -k deploy/agentgateway
    ```
 
+   Die Policy `20-tracing.yaml` enthält den öffentlichen JWKS des
+   Substrate-IdP als Inline-Snapshot. Auf einem neuen Cluster muss er aus
+   `https://idp.ate-system.svc/openid/v1/jwks` aktualisiert werden, sonst
+   antwortet agentgateway mit `401`.
+
 6. Observability:
 
    ```sh
@@ -90,3 +95,7 @@ Die ausführliche Betriebsanleitung steht in
 Runner-Template. Es wird nicht automatisch angewendet. Für einen Rückwechsel
 den Template-Namen in `deploy/core/42-configmap.yaml` und
 `NESTLING_RUNNER_TEMPLATE` ändern und die App neu ausrollen.
+
+Das vorherige Template sendet den `X-Nestling-Actor`-Platzhalter nicht und
+bekommt unter der `Strict`-JWT-Policy `401`. Der Betrieb bleibt `Strict`; ein
+Rollback braucht ein Runner-Image, das den Actor-Header sendet.
