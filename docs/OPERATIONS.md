@@ -262,9 +262,12 @@ kubectl -n telemetry port-forward svc/grafana 3000:80
   gefundener Trace lässt sich auch direkt per Trace-ID öffnen. In Grafana
   nutzt Tempo die HTTP-Abfrage-API auf Port 3200; gRPC-Query-Streaming ist
   in der provisionierten Datenquelle deaktiviert.
-- Der LGTM-Pod speichert alles auf einem `emptyDir`; Logs, Metriken und
-  Traces sind nach einem Pod-Neustart weg. Die Jobdaten selbst liegen in
-  PostgreSQL und RustFS und sind davon nicht betroffen.
+- Der LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`). Logs,
+  Metriken und Traces überleben Pod-Neustarts. Retention: Loki 7 Tage
+  (`LOKI_EXTRA_ARGS`), Prometheus 15 Tage (Default), Tempo 14 Tage (Default).
+  Es gibt kein Backup; bei Verlust des kind-Nodes ist die Telemetrie weg.
+  Die Jobdaten selbst liegen in PostgreSQL und RustFS und sind davon nicht
+  betroffen.
 - Neue Traces erscheinen im LGTM-Tempo nach wenigen Sekunden. Jaeger bleibt
   die sofortige Trace-UI und ist für die Job-Detailseite maßgeblich.
 
@@ -566,13 +569,14 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   Legacy-Query-API nicht mehr, die Grafanas Jaeger-Datasource erwartet. Die
   Grafana-Trace-Ansicht nutzt deshalb Tempo. Jaeger enthält dieselben Traces
   und ist über die eigene UI sowie den **Jaeger-Trace**-Button pro Job
-  erreichbar. Tempo und Jaeger speichern auf `emptyDir` (Traces überleben
-  keinen Pod-Neustart).
+  erreichbar. Tempo speichert auf dem `lgtm-data`-PVC (Traces überleben
+  Pod-Neustarts); Jaeger nutzt weiterhin `emptyDir`.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki, Tempo,
-  Prometheus und Grafana auf einem gemeinsamen `emptyDir` (5 GiB); es gibt
-  weder Backup noch 7-Tage-Retention. Nach einem Pod-Neustart ist die
-  Telemetrie weg, die Jobdaten in PostgreSQL/RustFS bleiben erhalten.
+  Prometheus und Grafana auf dem PVC `lgtm-data` (10 GiB, `local-path`).
+  Retention: Loki 7 Tage, Prometheus 15 Tage, Tempo 14 Tage. Es gibt kein
+  Backup; bei Verlust des kind-Nodes ist die Telemetrie weg, die Jobdaten in
+  PostgreSQL/RustFS bleiben erhalten.
 - **MITM-Trust** (nur `https`-Fallback): Der Actor braucht das
   `egress-trust`-Volume im Template und `SSL_CERT_FILE` in goose.
 - **goose-Image ist groß**: der goose-Binary ist ~204 MB; der Runner-Pull ist

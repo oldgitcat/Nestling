@@ -179,8 +179,8 @@ in die ConfigMap.
 |---|---|---|
 | Grafana | <http://127.0.0.1:3000> | `admin` / `admin` |
 | Prometheus | <http://127.0.0.1:9090> | im Grafana-LGTM-Pod |
-| Loki | <http://127.0.0.1:3100> | Logs, flüchtig (`emptyDir`) |
-| Tempo | <http://127.0.0.1:3200> | Trace-Backend für Grafana, flüchtig |
+| Loki | <http://127.0.0.1:3100> | Logs, 7-Tage-Retention (PVC) |
+| Tempo | <http://127.0.0.1:3200> | Trace-Backend für Grafana, 14-Tage-Retention (PVC) |
 | Jaeger | <http://127.0.0.1:16686> | eigene Trace-UI |
 | agentgateway UI | <http://127.0.0.1:15000/ui/> | Gateway-Zustand |
 
@@ -259,12 +259,11 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   200 Jobs.
 - Keine automatische Wiederholung fehlgeschlagener Agentenläufe und keine
   Bewertung der Antwortqualität.
-- Der Grafana-LGTM-Pod nutzt `emptyDir`; Logs, Metriken und Traces überleben
-  keinen Pod-Neustart. Das ist für die Dev-Umgebung bewusst so: die Jobdaten
-  liegen in PostgreSQL und RustFS, nicht in der Telemetrie.
-- Loki hat in dieser Konfiguration keine eigene Retention. Der `emptyDir` ist
-  auf 5 GiB begrenzt; bei Bedarf den Pod neu starten oder die Telemetrie auf
-  einen externen Stack umstellen.
+- Der Grafana-LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`).
+  Logs, Metriken und Traces überleben Pod-Neustarts. Retention: Loki 7 Tage,
+  Prometheus 15 Tage, Tempo 14 Tage. Es gibt kein Backup; bei Verlust des
+  kind-Nodes ist die Telemetrie weg. Die Jobdaten liegen unabhängig davon in
+  PostgreSQL und RustFS.
 - goose ist mit ca. 204 MB im Runner-Image enthalten; der erste Pull ist
   entsprechend groß.
 - Tool-Calling ist Pflicht; Modelle ohne Function-Calling funktionieren nicht.

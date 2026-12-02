@@ -6,9 +6,10 @@
 # configuration; this repository only supplies the scrape jobs, alert rules,
 # dashboards and the pod-discovery RBAC.
 #
-# Everything is ephemeral (emptyDir): telemetry is a development aid, while the
-# job data lives in PostgreSQL and RustFS. Restarting the pod starts with an
-# empty telemetry store but never touches job state.
+# Telemetry lives on the `lgtm-data` PVC so logs, metrics and traces survive a
+# pod restart. The PVC uses the cluster's default StorageClass (local-path in
+# kind), so it is node-local and has no backup. Job data itself remains in
+# PostgreSQL and RustFS.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -82,6 +83,18 @@ subjects:
     name: prometheus
     namespace: telemetry
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lgtm-data
+  namespace: telemetry
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
 # Grafana scans this directory for dashboard provider files.
 apiVersion: v1
 kind: ConfigMap
@@ -110,8 +123,8 @@ metadata:
   namespace: telemetry
 spec:
   replicas: 1
-  # The store is an emptyDir and the collector writes to it; never run two
-  # pods at the same time.
+  # The PVC is ReadWriteOnce; the old pod must release it before the new one
+  # starts.
   strategy:
     type: Recreate
   selector:
@@ -154,6 +167,23 @@ spec:
             # The Nestling Logs dashboard polls once per second.
             - name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL
               value: 1s
+            # Loki would otherwise grow without bound. 7 days matches the
+            # previous standalone Loki setup; the compactor deletes old blocks
+            # from the filesystem store.
+            - name: LOKI_EXTRA_ARGS
+              value: >-
+                --store.retention=168h
+                --compactor.retention-enabled=true
+                --compactor.delete-request-store=filesystem
+                --compactor.compaction-interval=10m
+                --compactor.retention-delete-delay=2h
+                --compactor.working-directory=/data/loki/compactor
+            # Keep Tempo's live-store and block-builder on the PVC too.
+            - name: TEMPO_EXTRA_ARGS
+              value: >-
+                --live-store.wal.path=/data/tempo/live-store/traces
+                --live-store.shutdown_marker_dir=/data/tempo/live-store
+                --block-builder.wal.path=/data/tempo/block-builder/traces
           ports:
             - name: grafana
               containerPort: 3000
@@ -191,8 +221,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-            - name: tempo-data
-              mountPath: /var/tempo
+            # Profiles are not part of Nestling's telemetry contract. Keep
+            # Pyroscope off the PVC so its data cannot crowd out logs, metrics
+            # and traces.
+            - name: pyroscope-data
+              mountPath: /data/pyroscope
             - name: tmp
               mountPath: /tmp
             - name: prometheus-config
@@ -209,11 +242,11 @@ spec:
               subPath: nestling.yaml
       volumes:
         - name: data
+          persistentVolumeClaim:
+            claimName: lgtm-data
+        - name: pyroscope-data
           emptyDir:
-            sizeLimit: 5Gi
-        - name: tempo-data
-          emptyDir:
-            sizeLimit: 512Mi
+            sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

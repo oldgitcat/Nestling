@@ -39,6 +39,14 @@ def test_observability_is_one_digest_pinned_lgtm_pod():
     image = deployments[0]["spec"]["template"]["spec"]["containers"][0]["image"]
     assert "@sha256:" in image
 
+    volumes = deployments[0]["spec"]["template"]["spec"]["volumes"]
+    assert any(
+        volume.get("persistentVolumeClaim", {}).get("claimName") == "lgtm-data"
+        for volume in volumes
+    )
+    pvc = next(doc for doc in documents if doc.get("kind") == "PersistentVolumeClaim")
+    assert pvc["spec"]["resources"]["requests"]["storage"] == "10Gi"
+
     services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
     assert {"otel-lgtm", "grafana", "loki", "tempo", "prometheus"} <= services
 
