@@ -129,6 +129,7 @@ h3 { margin-bottom: .5rem; font-size: .95rem; }
 .pill::before { width: .45rem; height: .45rem; border-radius: 50%; background: var(--accent); content: ""; }
 
 .card {
+  min-width: 0;
   margin-bottom: 1.1rem;
   padding: 1.25rem;
   background: var(--surface);
@@ -269,10 +270,30 @@ footer { max-width: 1120px; margin: 0 auto; padding: 0 1.5rem 1.5rem; color: var
   header { align-items: flex-start; flex-direction: column; gap: .25rem; padding: .9rem 1rem; }
   main { padding: 1rem; }
   .hero { align-items: flex-start; flex-direction: column; }
+  .hero .pill { align-self: flex-start; }
   .card { padding: 1rem; border-radius: 12px; }
+  .card-head { align-items: flex-start; flex-direction: column; gap: .25rem; }
   .form-grid { grid-template-columns: 1fr; }
   .form-actions { align-items: flex-start; flex-direction: column; }
+  .filters { align-items: stretch; flex-direction: column; }
+  .filters input[type=search], .filters select, .filters button { width: 100%; }
   .job-header { align-items: flex-start; flex-direction: column; }
+  .actions { width: 100%; }
+  .actions form, .actions button, .actions .button { width: 100%; }
   dl.meta { grid-template-columns: 1fr; gap: .15rem; }
   dl.meta dd { margin-bottom: .45rem; }
+
+  /* Turn the job table into readable cards on portrait screens. */
+  .table-wrap { overflow: visible; border: 0; }
+  table, thead, tbody, tr, td { display: block; width: 100%; }
+  thead { display: none; }
+  tbody { display: grid; gap: .7rem; }
+  tbody tr { padding: .75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+  tbody tr:hover { background: var(--surface-soft); }
+  td { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: .6rem; padding: .25rem 0; border: 0; }
+  td::before { color: var(--muted); content: attr(data-label); font-size: .67rem; font-weight: 700; letter-spacing: .06em; line-height: 1.7; text-transform: uppercase; }
+  .file-list li { align-items: flex-start; flex-direction: column; gap: .2rem; }
+  .file-list a { overflow-wrap: anywhere; }
+  .pagination { justify-content: space-between; }
+  .pagination a { flex: 1; text-align: center; }
 }

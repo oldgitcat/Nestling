@@ -61,15 +61,15 @@
       <tbody>
         {% for job in jobs %}
         <tr>
-          <td>
+          <td data-label="Job">
             <a class="job-id mono" href="/jobs/{{ job.id }}" title="{{ job.id }}">
               {{ job.id|string|truncate(10, True, '…') }}
             </a>
           </td>
-          <td>{{ excerpt(job.instruction) }}</td>
-          <td><span class="status status-{{ job.status }}">{{ job.status }}</span></td>
-          <td>{{ job.created_at.strftime("%d.%m.%Y %H:%M") }}</td>
-          <td>
+          <td data-label="Auftrag">{{ excerpt(job.instruction) }}</td>
+          <td data-label="Status"><span class="status status-{{ job.status }}">{{ job.status }}</span></td>
+          <td data-label="Erstellt">{{ job.created_at.strftime("%d.%m.%Y %H:%M") }}</td>
+          <td data-label="Links">
             {% set logs_url = logs_url_for(job.id) %}
             {% set jaeger_url = jaeger_url_for(job.id) %}
             {% if logs_url %}<a href="{{ logs_url }}" target="_blank" rel="noopener">{{ "Live-Logs" if job.status in ("queued", "starting", "running", "publishing") else "Logs" }}</a>{% endif %}
