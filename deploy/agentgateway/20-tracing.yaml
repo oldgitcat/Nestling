@@ -1,10 +1,10 @@
 # Tracing for the LLM data plane.
 #
 # agentgateway emits HTTP and LLM spans in the OpenTelemetry GenAI semantic
-# conventions and exports them over OTLP to Tempo (deploy/observability/),
-# which Grafana queries. Substrate's own collector in otel-system exports to
-# Jaeger, but Jaeger 2.22 dropped the legacy query API that Grafana's Jaeger
-# datasource speaks, so the gateway traces go straight to Tempo.
+# conventions and exports them over OTLP to Substrate's shared collector in
+# otel-system. That collector fans the spans out to Jaeger and to the Grafana
+# LGTM stack (Tempo) in deploy/observability/. Jaeger 2.22 dropped the legacy
+# query API that Grafana's Jaeger datasource speaks, so Grafana queries Tempo.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:

@@ -59,12 +59,6 @@ class RunnerClient:
     def status(self) -> dict:
         return _json(self._client.get("/status"))
 
-    def output(self, name: str) -> bytes:
-        response = self._client.get(f"/outputs/{quote(name, safe='')}")
-        if response.status_code != 200:
-            raise RunnerError(f"output {name!r}: HTTP {response.status_code}")
-        return response.content
-
     def iter_output(self, name: str, chunk_size: int = 64 * 1024):
         path = f"/outputs/{quote(name, safe='')}"
         with self._client.stream("GET", path) as response:

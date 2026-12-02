@@ -29,3 +29,21 @@ def test_app_image_is_digest_pinned():
     deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
     image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
     assert "@sha256:" in image
+
+
+def test_observability_is_one_digest_pinned_lgtm_pod():
+    documents = _load_all(ROOT / "deploy/observability/10-lgtm.yaml")
+    deployments = [doc for doc in documents if doc.get("kind") == "Deployment"]
+    assert [item["metadata"]["name"] for item in deployments] == ["otel-lgtm"]
+
+    image = deployments[0]["spec"]["template"]["spec"]["containers"][0]["image"]
+    assert "@sha256:" in image
+
+    services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
+    assert {"otel-lgtm", "grafana", "loki", "tempo", "prometheus"} <= services
+
+
+def test_prometheus_scrapes_gateway_collector_and_pods():
+    config = _load(ROOT / "deploy/observability/prometheus.yml")
+    jobs = {job["job_name"] for job in config["scrape_configs"]}
+    assert jobs == {"agentgateway-proxy", "kubernetes-pods", "otel-collector-self"}

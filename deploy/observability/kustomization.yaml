@@ -2,8 +2,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 # Observability for agentgateway and Substrate, as plain Kubernetes objects.
-# Nothing here is rendered by Helm and there is no script: what is in this
-# directory is what runs.
+# One Grafana LGTM container provides Grafana, Loki, Tempo, Prometheus and an
+# OpenTelemetry Collector; this directory only adds the Nestling-specific
+# scrape configuration, alert rules and dashboards.
 #
 #   kubectl apply -k deploy/observability
 #
@@ -11,13 +12,17 @@ kind: Kustomization
 # collector and Jaeger stay in otel-system. Apply the separate
 # substrate/disable-prometheus.yaml only after checking the shared targets.
 resources:
-  - 10-prometheus.yaml
-  - 20-tempo.yaml
-  - 30-grafana.yaml
+  - 10-lgtm.yaml
 
 configMapGenerator:
-  # Stable name: Grafana mounts this ConfigMap and rescans the directory, so
-  # dashboard edits do not require a Grafana restart.
+  # Stable names: both ConfigMaps are mounted by filename.
+  - name: lgtm-prometheus
+    namespace: telemetry
+    files:
+      - prometheus.yml
+      - nestling-rules.yml
+    options:
+      disableNameSuffixHash: true
   - name: grafana-dashboards
     namespace: telemetry
     files:
@@ -26,6 +31,4 @@ configMapGenerator:
       - dashboards/nestling-jobs.json
       - dashboards/nestling-logs.json
     options:
-      labels:
-        grafana_dashboard: "1"
       disableNameSuffixHash: true

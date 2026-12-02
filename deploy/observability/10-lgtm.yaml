@@ -1,0 +1,322 @@
+# One Grafana LGTM container for the whole development stack:
+# Grafana, Loki, Tempo, Prometheus and an OpenTelemetry Collector.
+#
+# This replaces the four hand-maintained Deployments (Prometheus, Tempo,
+# Grafana, Loki). The upstream image is the source of truth for the component
+# configuration; this repository only supplies the scrape jobs, alert rules,
+# dashboards and the pod-discovery RBAC.
+#
+# Everything is ephemeral (emptyDir): telemetry is a development aid, while the
+# job data lives in PostgreSQL and RustFS. Restarting the pod starts with an
+# empty telemetry store but never touches job state.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: telemetry
+---
+# Pod discovery needs list/watch on pods. Bind this role only in the four
+# namespaces Prometheus actually scrapes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nestling-prometheus-pods
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nestling-prometheus-pods
+  namespace: nestling
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nestling-prometheus-pods
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: telemetry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nestling-prometheus-pods
+  namespace: ate-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nestling-prometheus-pods
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: telemetry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nestling-prometheus-pods
+  namespace: otel-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nestling-prometheus-pods
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: telemetry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nestling-prometheus-pods
+  namespace: agentgateway-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nestling-prometheus-pods
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: telemetry
+---
+# Grafana scans this directory for dashboard provider files.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-provider
+  namespace: telemetry
+data:
+  nestling.yaml: |
+    apiVersion: 1
+    providers:
+      - name: nestling
+        orgId: 1
+        folder: ""
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 10
+        allowUiUpdates: true
+        options:
+          # Must stay below Grafana's permitted provisioning path.
+          path: /otel-lgtm/grafana/conf/provisioning/nestling-dashboards
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-lgtm
+  namespace: telemetry
+spec:
+  replicas: 1
+  # The store is an emptyDir and the collector writes to it; never run two
+  # pods at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: otel-lgtm
+  template:
+    metadata:
+      labels:
+        app: otel-lgtm
+    spec:
+      serviceAccountName: prometheus
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-lgtm
+          image: grafana/otel-lgtm:0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+          env:
+            - name: LGTM_READY_FILE
+              value: /data/ready
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: admin
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+            # Use the plugin versions bundled in the image. The auto-updater
+            # otherwise replaces the known-good binaries with newer builds
+            # that fail to start on this base image.
+            - name: GF_PLUGINS_PREINSTALL_DISABLED
+              value: "true"
+            - name: GF_PLUGINS_PREINSTALL_AUTO_UPDATE
+              value: "false"
+            # The Nestling Logs dashboard polls once per second.
+            - name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL
+              value: 1s
+          ports:
+            - name: grafana
+              containerPort: 3000
+            - name: loki-http
+              containerPort: 3100
+            - name: tempo-http
+              containerPort: 3200
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: prometheus
+              containerPort: 9090
+            - name: pyroscope
+              containerPort: 4040
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: grafana
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tempo-data
+              mountPath: /var/tempo
+            - name: tmp
+              mountPath: /tmp
+            - name: prometheus-config
+              mountPath: /otel-lgtm/prometheus.yaml
+              subPath: prometheus.yml
+            - name: prometheus-config
+              mountPath: /otel-lgtm/nestling-rules.yml
+              subPath: nestling-rules.yml
+            - name: dashboards
+              mountPath: /otel-lgtm/grafana/conf/provisioning/nestling-dashboards
+            # Replace the image's demo dashboard provider with ours.
+            - name: dashboard-provider
+              mountPath: /otel-lgtm/grafana/conf/provisioning/dashboards/grafana-dashboards.yaml
+              subPath: nestling.yaml
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 5Gi
+        - name: tempo-data
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: prometheus-config
+          configMap:
+            name: lgtm-prometheus
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+        - name: dashboard-provider
+          configMap:
+            name: grafana-dashboard-provider
+---
+# Stable service names keep the app config, docs and port-forwards working:
+# the app pushes live logs to `loki:3100`, and Grafana/Prometheus/Tempo are
+# addressed by their old names.
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-lgtm
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: grafana
+      port: 3000
+      targetPort: grafana
+    - name: loki-http
+      port: 3100
+      targetPort: loki-http
+    - name: tempo-http
+      port: 3200
+      targetPort: tempo-http
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+    - name: prometheus
+      port: 9090
+      targetPort: prometheus
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: http
+      port: 80
+      targetPort: grafana
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: http
+      port: 3100
+      targetPort: loki-http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: http
+      port: 3200
+      targetPort: tempo-http
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: telemetry
+spec:
+  type: ClusterIP
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: http
+      port: 9090
+      targetPort: prometheus

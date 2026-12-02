@@ -23,10 +23,8 @@ def test_output_names_are_encoded_as_one_path_segment():
 
     client = _client(handler)
     try:
-        assert client.output("a#b.txt") == b"ok"
-        assert client.output("a?b.txt") == b"ok"
-        assert client.output("a%2Etxt") == b"ok"
-        assert client.output("with space.txt") == b"ok"
+        for name in ["a#b.txt", "a?b.txt", "a%2Etxt", "with space.txt"]:
+            assert b"".join(client.iter_output(name)) == b"ok"
     finally:
         client.close()
 

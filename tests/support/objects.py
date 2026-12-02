@@ -13,9 +13,6 @@ class InMemoryObjects:
     def ready(self) -> bool:
         return True
 
-    def put_bytes(self, key: str, data: bytes, media_type: str = "application/octet-stream") -> None:
-        self.data[key] = data
-
     def put_stream(self, key: str, stream, size: int, media_type: str = "application/octet-stream") -> None:
         data = stream.read()
         if len(data) != size:

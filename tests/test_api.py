@@ -1,6 +1,7 @@
 """End-to-end API tests with a clearly marked fake Substrate adapter and a
 fake goose process (tests/support/fake_goose.py)."""
 
+import io
 import time
 from datetime import timedelta
 
@@ -225,7 +226,7 @@ def test_retention_removes_artifacts_and_job(services):
         workflow_id="wf-retention",
     )
     key = f"inputs/{job['id']}/old"
-    services.objects.put_bytes(key, b"old")
+    services.objects.put_stream(key, io.BytesIO(b"old"), 3)
     services.store.add_artifact(
         job_id=job["id"],
         kind="input",

@@ -7,7 +7,7 @@ deploy/
   core/          Namespace, PostgreSQL, RustFS, ConfigMap, RBAC, App
   substrate/     WorkerPool, ActorTemplate, Egress-Policy-Vorlage (kubectl ate)
   agentgateway/  Gateway, Modell und Tracing (Kustomize)
-  observability/ Prometheus, Tempo, Grafana, Dashboards, Loki, Substrate-Overrides
+  observability/ Grafana LGTM, Dashboards, Scrape-Config, Substrate-Overrides
   examples/      Secret-Vorlage ohne echte Werte
 ```
 
@@ -21,8 +21,7 @@ Substrate-API:
 | ActorTemplate | `kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml` |
 | Egress-Policy | wird pro Job von der App erzeugt; `30-egress-policy.yaml` ist die Vorlage |
 | agentgateway | `kubectl apply -k deploy/agentgateway` |
-| Observability | `kubectl apply -k deploy/observability` |
-| Loki | `kubectl apply -k deploy/observability/loki` |
+| Observability (Grafana LGTM) | `kubectl apply -k deploy/observability` |
 | Substrate-Collector-Override | `kubectl apply --server-side ... -k deploy/observability/substrate/collector` |
 
 ## Reihenfolge
@@ -64,23 +63,19 @@ Substrate-API:
    kubectl apply -k deploy/agentgateway
    ```
 
-6. Observability und Loki:
+6. Observability:
 
    ```sh
    kubectl apply -k deploy/observability
-   kubectl apply -k deploy/observability/loki
    kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
      -k deploy/observability/substrate/collector
    kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
      -f deploy/observability/substrate/disable-prometheus.yaml
    ```
 
-7. Grafana-Datasource für Loki ergänzen:
-
-   ```sh
-   kubectl -n telemetry patch deployment grafana --type=strategic \
-     --patch-file deploy/observability/loki/grafana-deployment-patch.yaml
-   ```
+   `deploy/observability` startet **einen** Pod `otel-lgtm` mit Grafana,
+   Loki, Tempo, Prometheus und einem OpenTelemetry Collector. Die alten
+   Einzel-Deployments und das separate Loki-Kustomize gibt es nicht mehr.
 
 Die ausführliche Betriebsanleitung steht in
 [`../docs/OPERATIONS.md`](../docs/OPERATIONS.md).

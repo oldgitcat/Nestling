@@ -10,7 +10,7 @@ spec:
         - name: otel-collector
           args:
             - --config=/conf/otel-collector-config.yaml
-            - --config=/conf-nestling/tempo.yaml
+            - --config=/conf-nestling/lgtm.yaml
           volumeMounts:
             - name: nestling-config
               mountPath: /conf-nestling

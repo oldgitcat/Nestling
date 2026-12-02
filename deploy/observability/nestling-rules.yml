@@ -1,0 +1,24 @@
+groups:
+  - name: nestling
+    rules:
+      - alert: NestlingOldQueue
+        expr: nestling_oldest_queued_seconds > 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nestling jobs have been queued for more than one hour"
+      - alert: NestlingCleanupErrors
+        expr: nestling_cleanup_errors > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nestling has unresolved cleanup errors"
+      - alert: NestlingFailureBurst
+        expr: nestling_jobs{status="failed"} > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than five Nestling jobs are failed"

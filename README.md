@@ -9,8 +9,8 @@ Datenbank-, Storage- oder Kubernetes-Zugangsdaten und erreicht nur den
 Modell-Proxy. Alles andere läuft über die Anwendung.
 
 > **Status:** MVP läuft in einem kind-Cluster mit Substrate (Kata +
-> Cloud Hypervisor), goose 1.60.2, agentgateway, PostgreSQL, RustFS sowie
-> Loki/Tempo/Jaeger/Prometheus/Grafana. Interne Entwicklungs- und
+> Cloud Hypervisor), goose 1.60.2, agentgateway, PostgreSQL, RustFS, dem
+> Grafana-LGTM-Stack und Jaeger. Interne Entwicklungs- und
 > Einzelbenutzerumgebung, keine Anmeldung.
 
 ## Features
@@ -45,15 +45,12 @@ flowchart TB
     R --> G[goose]
     G --> AGW[agentgateway]
     AGW --> OR[OpenRouter]
-    A --> LOKI[(Loki)]
+    A --> LGTM[Grafana LGTM<br/>Grafana · Loki · Tempo · Prometheus]
     A --> COL[OTel-Collector]
-    COL --> TEMPO[(Tempo)]
+    COL --> LGTM
     COL --> JAEGER[(Jaeger)]
-    PROM[Prometheus] -. scrapes .-> AGW
-    PROM -. scrapes .-> COL
-    GRAF[Grafana] --> PROM
-    GRAF --> TEMPO
-    GRAF --> LOKI
+    AGW -. metrics .-> LGTM
+    COL -. metrics .-> LGTM
 ```
 
 Der Job-Workflow:
@@ -81,10 +78,10 @@ POST /api/jobs
 | Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
 | Agent | goose 1.60.2 |
 | Modellzugriff | agentgateway v1.7.0 → OpenRouter |
-| Logs | Loki 3.7.10 |
-| Traces | Tempo 2.9.0 und Jaeger 2.22 |
-| Metriken | Prometheus (eine Instanz in `telemetry`) |
-| Dashboards | Grafana 12.3.1 |
+| Logs | Loki 3.7.10 im Grafana-LGTM-Pod |
+| Traces | Tempo 3.1.1 im Grafana-LGTM-Pod und Jaeger 2.22 |
+| Metriken | Prometheus 3.16.0 im Grafana-LGTM-Pod |
+| Dashboards | Grafana 13.3.1 im Grafana-LGTM-Pod |
 | Deployment | Kubernetes-Manifeste, `kubectl apply` / `kubectl apply -k` |
 
 ## Schnellstart
@@ -98,7 +95,7 @@ Voraussetzungen:
 - agentgateway mit Gateway-API-CRDs.
 
 Die vollständige, geprüfte Reihenfolge – Images bauen, Secrets, Substrate-
-Ressourcen, agentgateway, Observability und Loki – steht in
+Ressourcen, agentgateway und Observability – steht in
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md). Danach reichen diese
 Port-Forwards:
 
@@ -106,7 +103,9 @@ Port-Forwards:
 kubectl -n nestling port-forward svc/nestling-app 8080:8080
 kubectl -n telemetry port-forward svc/grafana 3000:80
 kubectl -n otel-system port-forward svc/jaeger 16686:16686
+kubectl -n telemetry port-forward svc/prometheus 9090:9090
 kubectl -n telemetry port-forward svc/loki 3100:3100
+kubectl -n telemetry port-forward svc/tempo 3200:3200
 ```
 
 Dann <http://127.0.0.1:8080> öffnen und einen Job anlegen. Das Modell muss
@@ -179,9 +178,9 @@ in die ConfigMap.
 | Dienst | URL | Hinweis |
 |---|---|---|
 | Grafana | <http://127.0.0.1:3000> | `admin` / `admin` |
-| Prometheus | <http://127.0.0.1:9090> | eine Instanz in `telemetry` |
-| Loki | <http://127.0.0.1:3100> | Logs, 7-Tage-Retention |
-| Tempo | <http://127.0.0.1:13200> | Trace-Backend für Grafana |
+| Prometheus | <http://127.0.0.1:9090> | im Grafana-LGTM-Pod |
+| Loki | <http://127.0.0.1:3100> | Logs, flüchtig (`emptyDir`) |
+| Tempo | <http://127.0.0.1:3200> | Trace-Backend für Grafana, flüchtig |
 | Jaeger | <http://127.0.0.1:16686> | eigene Trace-UI |
 | agentgateway UI | <http://127.0.0.1:15000/ui/> | Gateway-Zustand |
 
@@ -232,7 +231,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Aktueller Stand: **74 passed** (plus 15 Subtests). Abgedeckt sind unter
+Aktueller Stand: **76 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.
@@ -244,7 +243,7 @@ docker/       app.Dockerfile und runner.Dockerfile
 nestling/     FastAPI, DBOS-Workflow, Adapter, Persistenz, Telemetrie
 runner/       HTTP-Runner und goose-Adapter (läuft in der MicroVM)
 deploy/       core/, substrate/, agentgateway/, observability/, examples/
-docs/         Betriebsanleitung und archivierte Spezifikation
+docs/         Betriebsanleitung
 tests/        Unit-, API-, Deployment- und Telemetrie-Tests; support/ für Doubles
 substrate/    Lokaler Substrate-Checkout (gitignored)
 ```
@@ -260,10 +259,12 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   200 Jobs.
 - Keine automatische Wiederholung fehlgeschlagener Agentenläufe und keine
   Bewertung der Antwortqualität.
-- Tempo und Jaeger nutzen `emptyDir`; Traces überleben keinen Pod-Neustart.
-  Neue Traces erscheinen in Tempo mit ca. 2–3 Minuten Verzögerung.
-- Loki nutzt ein 2-GiB-PVC mit 7-Tage-Retention, aber ohne Backup. Bei hohem
-  Volumen kann das PVC trotzdem vollaufen.
+- Der Grafana-LGTM-Pod nutzt `emptyDir`; Logs, Metriken und Traces überleben
+  keinen Pod-Neustart. Das ist für die Dev-Umgebung bewusst so: die Jobdaten
+  liegen in PostgreSQL und RustFS, nicht in der Telemetrie.
+- Loki hat in dieser Konfiguration keine eigene Retention. Der `emptyDir` ist
+  auf 5 GiB begrenzt; bei Bedarf den Pod neu starten oder die Telemetrie auf
+  einen externen Stack umstellen.
 - goose ist mit ca. 204 MB im Runner-Image enthalten; der erste Pull ist
   entsprechend groß.
 - Tool-Calling ist Pflicht; Modelle ohne Function-Calling funktionieren nicht.
@@ -275,9 +276,6 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   Tracing, Logs, Fehlerdiagnose.
 - [Deployment-Übersicht](deploy/README.md) – Reihenfolge und was mit
   `kubectl apply` vs. `kubectl ate` angewendet wird.
-- [Ursprüngliche MVP-Spezifikation](docs/SPEC.md) – archivierte Anforderung.
-- [Loki-Deployment](deploy/observability/loki/README.md) – Retention,
-  Collector und lokale Hinweise.
 
 ## Lizenz
 

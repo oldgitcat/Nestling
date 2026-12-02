@@ -1,0 +1,16 @@
+# Merge with the existing Substrate collector config. Spans continue to go to
+# Jaeger; the same signals also go to the Grafana LGTM stack (Tempo + Loki).
+# Metrics are untouched.
+exporters:
+  otlp/lgtm:
+    endpoint: otel-lgtm.telemetry.svc.cluster.local:4317
+    tls:
+      insecure: true
+    sending_queue:
+      queue_size: 1000
+service:
+  pipelines:
+    traces:
+      exporters: [otlp/jaeger, debug, otlp/lgtm]
+    logs:
+      exporters: [debug, otlp/lgtm]

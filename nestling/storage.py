@@ -3,7 +3,6 @@
 The application owns all storage credentials. Sandboxes never receive them.
 """
 
-import io
 from typing import Iterator
 
 import boto3
@@ -33,15 +32,6 @@ class ObjectStore:
         except Exception:
             pass
         self.client.create_bucket(Bucket=self.bucket)
-
-    def put_bytes(self, key: str, data: bytes, media_type: str = "application/octet-stream") -> None:
-        self.client.put_object(
-            Bucket=self.bucket,
-            Key=key,
-            Body=io.BytesIO(data),
-            ContentLength=len(data),
-            ContentType=media_type,
-        )
 
     def put_stream(self, key: str, stream, size: int, media_type: str = "application/octet-stream") -> None:
         """Upload a seekable stream without loading it into memory."""

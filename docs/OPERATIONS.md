@@ -58,8 +58,7 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
 | Modellendpunkt | agentgateway v1.7.0 → OpenRouter, `google/gemini-2.5-flash-lite` (fest) |
 | agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
-| Grafana / Tempo | Grafana-Chart 10.5.15 (Grafana 12.3.1), Tempo-Chart 1.24.4 (Tempo 2.9.0) |
-| Loki | 3.7.10, Single-Binary, Filesystem/TSDB, 2-GiB-PVC |
+| Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Tempo 3.1.1, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod) |
 
 ## Voraussetzungen
 
@@ -213,19 +212,20 @@ Helm-Release, kein Script, kein Sidecar. Was im Repo steht, läuft:
 kubectl apply -k deploy/observability
 ```
 
-- `20-tempo.yaml` – Tempo (ConfigMap + Deployment + Service), OTLP auf 4317,
-  Ablage auf `emptyDir`.
-- `30-grafana.yaml` – Grafana mit zwei provisionierten Datenquellen:
-  `Prometheus` für Gateway- und Substrate-Metriken und `Tempo` für Traces.
-  Die Dashboards werden per ConfigMap nach `/var/lib/grafana/dashboards` gemountet.
-- `10-prometheus.yaml` – **eine** laufende Prometheus-Instanz in `telemetry`.
-  Sie scrapt den agentgateway-Proxy auf Port 15020, die annotierten Substrate-Pods
-  und den OTel-Collector. Aus dessen OTLP-Metriken übernimmt Prometheus
-  zusätzlich nur die ausgewählten Controller-Serien für Worker-Readiness,
-  Queue-Tiefe und Reconcile-Fehler. Direkt gescrapte Serien werden nicht
-  ein zweites Mal übernommen. Nach Änderungen an `prometheus.yml` die
-  gemountete Datei mit `promtool check config` prüfen und via `POST /-/reload`
-  am lokalen Prometheus-Port neu laden (ohne TSDB-Neustart).
+- `10-lgtm.yaml` – **ein** Pod `otel-lgtm` mit Grafana 13.3.1, Loki 3.7.10,
+  Tempo 3.1.1, Prometheus 3.16.0 und einem OpenTelemetry Collector. OTLP
+  lauscht auf 4317 (gRPC) und 4318 (HTTP); Grafana auf 3000, Loki auf 3100,
+  Tempo auf 3200, Prometheus auf 9090.
+- `prometheus.yml` – Scrape-Jobs für agentgateway, die annotierten
+  Nestling-/Substrate-Pods und den OTel-Collector. Die Datei wird per
+  ConfigMap unter `/otel-lgtm/prometheus.yaml` gemountet. Nach Änderungen
+  mit `promtool check config` prüfen und den Pod neu starten (oder via
+  `POST /-/reload` neu laden, ohne die TSDB zu verlieren).
+- `nestling-rules.yml` – Alert-Regeln für Queue-Alter, Cleanup-Fehler und
+  Failure-Bursts.
+- Die Service-Namen `grafana`, `loki`, `tempo` und `prometheus` bleiben als
+  Aliase erhalten. Die App pusht Live-Logs weiterhin an `loki:3100`, und die
+  Port-Forwards aus der README funktionieren unverändert.
 
 Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
 ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
@@ -262,16 +262,15 @@ kubectl -n telemetry port-forward svc/grafana 3000:80
   gefundener Trace lässt sich auch direkt per Trace-ID öffnen. In Grafana
   nutzt Tempo die HTTP-Abfrage-API auf Port 3200; gRPC-Query-Streaming ist
   in der provisionierten Datenquelle deaktiviert.
-- Tempo speichert auf einem `emptyDir`; Traces sind nach einem Pod-Neustart weg.
-- Tempo sucht nur in abgeschlossenen Blöcken. Der Stack schneidet deshalb alle
-  2 Minuten einen Block (`max_block_duration: 2m`) und pollt die Blockliste
-  alle 30 Sekunden; `query_backend_after: 0s` verhindert, dass frische Traces
-  im (hier leeren) Ingester gesucht werden. Neue Traces erscheinen dadurch
-  nach etwa 2–3 Minuten.
+- Der LGTM-Pod speichert alles auf einem `emptyDir`; Logs, Metriken und
+  Traces sind nach einem Pod-Neustart weg. Die Jobdaten selbst liegen in
+  PostgreSQL und RustFS und sind davon nicht betroffen.
+- Neue Traces erscheinen im LGTM-Tempo nach wenigen Sekunden. Jaeger bleibt
+  die sofortige Trace-UI und ist für die Job-Detailseite maßgeblich.
 
 #### Gemeinsame Trace-Ansicht
 
-Sobald Tempo und der Substrate-Collector bereit sind, den Collector-Override
+Sobald der LGTM-Pod und der Substrate-Collector bereit sind, den Collector-Override
 anwenden (nur extra ConfigMap, Mount und Argumente; keine Änderung am
 Upstream-Checkout):
 
@@ -301,8 +300,8 @@ Im Dashboard **Nestling Jobs → Job traces** eine Trace-ID öffnen. `nestling.j
 zeigt Jobstatus, Laufzeit und die von goose gemeldeten Token-Zähler (falls
 verfügbar). Seine `goose.tool`-Spans zeigen Toolnamen und Ergebnisstatus. Ihre
 Zeitangaben stammen aus Goose-Nachrichten in Sekundenauflösung; sie sind keine
-präzisen Tool-Zeitmessungen. Tempo kann neue Traces erst nach dem Block-Flush
-in der Liste finden.
+präzisen Tool-Zeitmessungen. Tempo zeigt neue Traces nach wenigen Sekunden;
+für die sofortige Ansicht bleibt Jaeger verfügbar.
 
 - `goose.skill.configured` ist ein Ereignis für einen vor Ausführung gefundenen
   Skill, kein Benutzungsnachweis. `developer` ist eine konfigurierte Extension,
@@ -325,24 +324,12 @@ Der Runner schreibt das goose-Transkript als `stream-json` nach
 über denselben Runner-Tunnel und schiebt sie live nach Loki. Die Sandbox
 bekommt **keinen** Loki-Zugang; die App ist der einzige Absender.
 
-Aktivieren bzw. erneut anwenden:
+Der LGTM-Pod ist bereits Teil von `deploy/observability`; ein separates
+Loki-Deployment gibt es nicht mehr. Prüfen:
 
 ```sh
-kubectl apply -k deploy/observability/loki
-kubectl -n telemetry rollout status deployment/loki --timeout=120s
-kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
-  -k deploy/observability/loki/collector
-kubectl -n otel-system rollout status deployment/opentelemetry-collector --timeout=120s
-kubectl -n telemetry patch deployment grafana --type=strategic \
-  --patch-file deploy/observability/loki/grafana-deployment-patch.yaml
-kubectl -n telemetry rollout status deployment/grafana --timeout=120s
+kubectl -n telemetry rollout status deploy/otel-lgtm
 ```
-
-Der Collector exportiert zusätzlich die stdout/stderr von `nestling-app`,
-den Runner-Workern und `agentgateway-proxy` nach Loki. In **Explore → Loki**
-sind die Pod-Logs über `{k8s_namespace_name="nestling"}` bzw.
-`{k8s_namespace_name="agentgateway-system"}` erreichbar. Der Write-Pfad der
-MicroVM bleibt unverändert: Sie spricht nur den Runner und agentgateway an.
 
 `NESTLING_LOKI_URL` steht bereits in `deploy/core/42-configmap.yaml`. Leer lassen
 deaktiviert den Relay. Nach dem Rollout der App:
@@ -363,8 +350,9 @@ unauthentifiziert und nur im Cluster erreichbar; die Daten nicht nach außen
 exportieren. Der Relay ist best-effort: Bei einem Loki-Ausfall läuft der Job
 weiter, und die App versucht es nach einem kurzen Backoff erneut.
 
-Die vorbereitete Collector-Variante für Pod-Logs bleibt separat:
-[Loki](../deploy/observability/loki/README.md).
+Pod-stdout/stderr werden nicht mehr zusätzlich über den Collector
+eingesammelt. Für Kubernetes-übliche Pod-Logs reicht `kubectl logs`; die
+Job-Transkripte kommen weiterhin über den App-Relay nach Loki.
 
 ## Deployment
 
@@ -500,7 +488,7 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Metriken:** `/metrics` liefert Jobzahlen nach Status, älteste wartende
   Jobs, Cleanup-Fehler und terminale Jobs der letzten Stunde. Prometheus
   scrapt die App über die Pod-Annotationen; Alert-Regeln liegen in
-  `deploy/observability/10-prometheus.yaml`.
+  `deploy/observability/nestling-rules.yml`.
 - **Retention:** `NESTLING_JOB_RETENTION_DAYS` entfernt terminale Jobs und
   ihre RustFS-Objekte nach Ablauf. `0` deaktiviert die Retention. Der Reaper
   löscht erst die Objekte und danach die Datenbankzeile.
@@ -534,7 +522,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **70 passed** (plus 15 Subtests). Abgedeckt:
+Ergebnis (letzter Lauf): **76 passed** (plus 15 Subtests). Abgedeckt:
 Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
 Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
 erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`
@@ -548,7 +536,7 @@ echten Runner lokal, aber ohne Kubernetes/MicroVM; goose wird dabei durch
 `tests/support/fake_goose.py` ersetzt. Beides ist klar als Test-Double gekennzeichnet;
 der echte goose-Lauf wurde separat im Cluster geprüft.
 
-## Abnahmekriterien (docs/SPEC.md §18)
+## Abnahmekriterien
 
 | # | Kriterium | Status |
 |---|---|---|
@@ -581,11 +569,10 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   erreichbar. Tempo und Jaeger speichern auf `emptyDir` (Traces überleben
   keinen Pod-Neustart).
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
-  nur per Port-Forward erreichbar; Tempo und Prometheus ohne Persistenz
-  (`emptyDir`). Loki nutzt ein 2-GiB-PVC mit **7-Tage-Retention** über den
-  Compactor, aber ohne Backup. Die Retention löscht Blöcke asynchron
-  (`compaction_interval: 10m`, `retention_delete_delay: 2h`); bis dahin kann
-  der Speicher über sieben Tage anwachsen.
+  nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki, Tempo,
+  Prometheus und Grafana auf einem gemeinsamen `emptyDir` (5 GiB); es gibt
+  weder Backup noch 7-Tage-Retention. Nach einem Pod-Neustart ist die
+  Telemetrie weg, die Jobdaten in PostgreSQL/RustFS bleiben erhalten.
 - **MITM-Trust** (nur `https`-Fallback): Der Actor braucht das
   `egress-trust`-Volume im Template und `SSL_CERT_FILE` in goose.
 - **goose-Image ist groß**: der goose-Binary ist ~204 MB; der Runner-Pull ist
