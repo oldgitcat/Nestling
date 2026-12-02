@@ -27,6 +27,12 @@ from .process import free_port, terminate
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 RUNNER_PORT = 8080
 
+# The egress gateway replaces the actor's placeholder with a signed Substrate
+# actor JWT. agentgateway validates it and records the actor identity.
+ACTOR_JWT_HEADER = "X-Nestling-Actor"
+ACTOR_JWT_AUDIENCE = "agentgateway"
+ACTOR_JWT_SECONDS = 900
+
 
 def actor_name_for(job_id: str) -> str:
     return f"nestling-job-{job_id}"
@@ -160,6 +166,13 @@ class KubectlAteAdapter:
                 "      ports:\n"
                 "        numbers:\n"
                 f"          - {self.model_port}\n"
+                "      effects:\n"
+                "        replaceHeaders:\n"
+                f"          - header: {ACTOR_JWT_HEADER}\n"
+                "            actorJwt:\n"
+                "              audiences:\n"
+                f"                - {ACTOR_JWT_AUDIENCE}\n"
+                f"              expirationSeconds: {ACTOR_JWT_SECONDS}\n"
             )
         return header + (
             "  - https:\n"

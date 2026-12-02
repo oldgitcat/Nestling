@@ -1,10 +1,17 @@
-# Tracing for the LLM data plane.
+# Tracing and actor authentication for the LLM data plane.
 #
 # agentgateway emits HTTP and LLM spans in the OpenTelemetry GenAI semantic
-# conventions and exports them over OTLP to Substrate's shared collector in
-# otel-system. That collector fans the spans out to Jaeger and to the Grafana
-# LGTM stack (Tempo) in deploy/observability/. Jaeger 2.22 dropped the legacy
-# query API that Grafana's Jaeger datasource speaks, so Grafana queries Tempo.
+# conventions and exports them over OTLP to Substrate's shared collector, which
+# fans them out to Jaeger and the Grafana LGTM stack (Tempo).
+#
+# Inbound requests must carry a Substrate actor JWT. The job's egress policy
+# replaces the placeholder header with a signed token for the actor; the token
+# names the actor and its UID. agentgateway validates it against the Substrate
+# IdP and records the actor subject on the span. This keeps LLM calls
+# attributable even if the sandbox changes its OTel traceparent.
+#
+# The inline JWKS is the public key set of ate-idp-server. It is not secret,
+# but it must be updated when the actor-JWT signing key rotates.
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
@@ -26,3 +33,32 @@ spec:
       resources:
         - name: service.name
           expression: '"agentgateway"'
+      attributes:
+        add:
+          - name: nestling.actor.sub
+            expression: 'jwt.sub'
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      location:
+        header:
+          name: X-Nestling-Actor
+      providers:
+        - issuer: https://idp.ate-system.svc
+          audiences:
+            - agentgateway
+          jwks:
+            inline: |
+              {
+                "keys": [
+                  {
+                    "kty": "EC",
+                    "kid": "004ZHhnUbho2I5nrQftoQrB_n0BBBz8n-hhVA23uLpY",
+                    "use": "sig",
+                    "alg": "ES256",
+                    "crv": "P-256",
+                    "x": "8q4M52E6srsHZnu4ZcRP9oj6ZCc7lV4_QpPGjw7SI00",
+                    "y": "9wKiBYn9p5_qvXt7-e1N0KPkY0MXdGt_jIlvFb-htCg"
+                  }
+                ]
+              }

@@ -191,13 +191,19 @@ class GooseTelemetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace, patch.object(agent, "WORKSPACE", workspace), \
                 patch.object(runner, "reset_workspace"), \
                 patch.dict(os.environ, OPENAI_CUSTOM_HEADERS="authorization=private"):
-            self.assertEqual(agent.goose_env(MODEL, TRACE)["OPENAI_CUSTOM_HEADERS"], f"traceparent={TRACE}")
+            self.assertEqual(
+                agent.goose_env(MODEL, TRACE)["OPENAI_CUSTOM_HEADERS"],
+                f"traceparent={TRACE},x-nestling-actor=injected-by-egress-gateway",
+            )
             for trace in [None, *invalid]:
                 with self.subTest(trace=trace):
                     instance = runner.Runner()
                     instance.prepare({**JOB, "traceparent": trace})
                     self.assertNotIn("traceparent", instance.job)
-                    self.assertNotIn("OPENAI_CUSTOM_HEADERS", agent.goose_env(MODEL, trace))
+                    self.assertEqual(
+                        agent.goose_env(MODEL, trace)["OPENAI_CUSTOM_HEADERS"],
+                        "x-nestling-actor=injected-by-egress-gateway",
+                    )
 
     def test_agent_telemetry_on_reported_failure_or_missing_answer(self):
         cases = [("error", [ANSWER]), ("completed", [])]
@@ -268,7 +274,7 @@ class GooseTelemetryTests(unittest.TestCase):
                         # Goose's late-created skill must not enter the launch inventory.
                         goose.write_text(
                             f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
-                            f"assert os.environ['OPENAI_CUSTOM_HEADERS'] == {'traceparent=' + TRACE!r}\n"
+                            f"assert os.environ['OPENAI_CUSTOM_HEADERS'] == {'traceparent=' + TRACE + ',x-nestling-actor=injected-by-egress-gateway'!r}\n"
                             "assert sys.argv[sys.argv.index('--with-builtin') + 1] == 'developer'\n"
                             "late = Path(os.environ['HOME']) / '.agents/skills/late/SKILL.md'\n"
                             "late.parent.mkdir(parents=True)\n"

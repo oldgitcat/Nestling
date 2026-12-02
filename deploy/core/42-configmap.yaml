@@ -13,8 +13,8 @@ data:
 
   # Substrate
   NESTLING_ATESPACE: "nestling"
-  NESTLING_RUNNER_TEMPLATE: "nestling-runner-subagents"
-  NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:09930c6ef4377de863b2ddb869d857709bdb987b2c7072d3ebbc56518cfa049c"
+  NESTLING_RUNNER_TEMPLATE: "nestling-runner-actorauth"
+  NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:fba3b721a7d024a0ea58f384d2cf6c7a12357f36acade2c0743618f1f29b17cb"
   NESTLING_SUBSTRATE_NAMESPACE: "ate-system"
 
   # Model endpoint (reached from the sandbox through the Substrate egress

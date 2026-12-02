@@ -222,6 +222,30 @@ der Sandbox bleibt ebenfalls unverändert: Nur agentgateway spricht mit dem
 Provider. Das Beispiel in `deploy/agentgateway/10-openrouter.yaml` ist bewusst
 OpenRouter-spezifisch; App, Sandbox und Egress-Regel sind es nicht.
 
+### Actor-JWT am agentgateway
+
+Jeder LLM-Aufruf ist an das Substrate-Actor-JWT gebunden:
+
+- Der Runner sendet `X-Nestling-Actor: injected-by-egress-gateway`.
+- Die vom App-Adapter erzeugte `EgressPolicy` ersetzt den Platzhalter per
+  `replaceHeaders` + `actorJwt` (Audience `agentgateway`, 900 s). Der
+  Egress-Gateway mintet das Token über `MintActorJwt`; die Sandbox sieht den
+  Signaturschlüssel nie.
+- agentgateway prüft das Token im Modus `Strict` gegen den Inline-JWKS des
+  Substrate-IdP und entfernt den Header danach. Jeder so authentifizierte
+  Span trägt `nestling.actor.sub`.
+- Ohne gültiges Token antwortet das Gateway mit `401`.
+
+Die Policy steht in `deploy/agentgateway/20-tracing.yaml`. Der Inline-JWKS ist
+ein öffentlicher Schlüsselsatz, aber ein **Snapshot**: Nach einer Rotation der
+Actor-JWT-Schlüssel (`kubectl ate admin ... actor-id-jwt-pool`) muss er
+aktualisiert werden, sonst schlagen neue Jobs mit `401` fehl.
+
+**Rollback:** Ältere Runner-Templates senden den Platzhalter-Header nicht.
+Unter `Strict` bekommen sie `401`. Für einen Rollback auf ein älteres Template
+muss die JWT-Policy deshalb gleichzeitig auf `Optional` gesetzt oder entfernt
+werden.
+
 ### Fallback: Endpunkt ohne agentgateway
 
 Für einen `https`-Endpunkt (z. B. OpenRouter direkt) bleibt die
@@ -364,8 +388,8 @@ Nicht alle Spans sind gleich belastbar:
 - **`agentgateway`-Spans** werden vom Gateway außerhalb der Sandbox erzeugt.
   Die Sandbox kann sie nicht direkt fälschen. Sie zeigen die LLM-Aufrufe, die
   das Gateway tatsächlich gesehen hat (Modell, Tokens, Latenz, Status,
-  Provider). Standardmäßig sind das Metadaten, nicht der komplette
-  Prompt-/Completion-Text.
+  Provider). Zusätzlich trägt jeder authentifizierte Call
+  `nestling.actor.sub=actor/nestling/nestling-job-<job-id>`.
 - **`nestling.job`**, **`goose.tool`**, **`goose.skill`** und
   **`goose.subagent`** werden von App/Runner aus dem Goose-Transcript gebaut.
   Der Runner läuft in der Sandbox; ein kompromittierter Agent kann diese
@@ -374,29 +398,17 @@ Nicht alle Spans sind gleich belastbar:
 - **Loki-Transcript** ist ebenfalls selbstberichtet und kann gefälscht werden.
 - Das **`traceparent`** kommt von der App, wird aber im Sandbox-Prozess
   verwendet. Ein kompromittierter Runner könnte eigene Modellaufrufe mit einem
-  anderen Trace-Header auslösen. Die Gateway-Metriken zählen diese Aufrufe
-  weiterhin, die Zuordnung zum Job-Trace kann aber brechen.
-- Die **Substrate-Actor-ID** bzw. der deterministische Actor-Name
-  (`nestling-job-<job-id>`) ist eine Plattform-Identität und kann vom
-  Sandbox-Prozess nicht umbenannt werden. Sie wird aber aktuell **nicht** an
-  agentgateway übertragen oder dort verifiziert und steht nicht im
-  Gateway-Span. Sie schützt die Trace-Zuordnung daher nicht automatisch.
+  anderen Trace-Header auslösen. Die Gateway-Spans tragen aber weiterhin die
+  authentifizierte Actor-ID; darüber bleibt der Call dem Job zuordenbar, auch
+  wenn die Trace-Gruppierung auseinanderfällt.
+- **Ohne gültiges Actor-JWT** antwortet agentgateway mit `401`. Der
+  Egress-Gateway setzt das Token; die Sandbox kann es weder erzeugen noch
+  durch einen anderen Actor ersetzen.
 
 Für Audit-Zwecke sind die Gateway-Spans und -Metriken die belastbarere Quelle;
-Runner-Spans und Transcript sind Diagnosehilfen. Ein vollständiges,
-manipulationsfestes Audit bräuchte zusätzlich ein pro Job signiertes Token,
-das das Gateway prüft und im Span festhält.
-
-Agent Substrate kann diese Bindung bereits liefern: Eine `EgressPolicy`-Regel
-kann per `replaceHeaders` + `actorJwt` ein signiertes Actor-JWT in einen
-Header einsetzen. Das Token enthält `sub=actor/<atespace>/<name>` sowie
-`actor.ate.dev` mit `atespace`, `actorName` und `actorUID`; der Egress-Gateway
-mintet es über `MintActorJwt`, die Sandbox sieht den Signaturschlüssel nie.
-agentgateway kann das Token per `traffic.jwtAuthentication` prüfen und per
-`frontend.tracing.attributes` z. B. `jwt.sub` als Span-Attribut aufnehmen.
-Für die Prüfung braucht das Gateway den JWKS des Substrate-IdP (inline oder
-remote mit TLS-Vertrauen zum `idp`-Service); die Actor-JWT-Schlüsselrotation
-ist manuell. In Nestling ist dieser Pfad noch nicht aktiviert.
+Runner-Spans und Transcript sind Diagnosehilfen. Die Actor-ID ist jetzt
+kryptografisch an den Gateway-Call gebunden; die selbstberichteten
+Goose-Details bleiben trotzdem untrusted.
 
 #### Subagents im Job-Trace
 
@@ -689,6 +701,11 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   bedient nur `google/gemini-2.5-flash-lite`. Ein anderes Modell oder ein
   anderer Provider braucht ein neues `AgentgatewayModel` und den passenden
   `NESTLING_MODEL_ID`; die App bleibt provider-agnostisch.
+- **Actor-JWT-Inline-JWKS**: `deploy/agentgateway/20-tracing.yaml` enthält den
+  öffentlichen JWKS des Substrate-IdP als Snapshot. Nach einer Rotation der
+  Actor-JWT-Schlüssel muss er aktualisiert werden, sonst antwortet das Gateway
+  mit `401`. Ältere Runner-Templates ohne den Actor-Platzhalter sind unter
+  `Strict` ebenfalls nicht kompatibel.
 - **Provider-Secret nur im Gateway-Namespace**: Im Beispiel liegt
   `openrouter-api-key` in `agentgateway-system`; bei einem anderen Provider
   entsprechendes Secret dort anlegen. Für den `https`-Fallback

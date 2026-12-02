@@ -102,6 +102,9 @@ def test_egress_policy_without_credential_for_plain_http():
     assert "- http:" in policy
     assert "- agentgateway-proxy.agentgateway-system.svc.cluster.local" in policy
     assert "- 80" in policy
+    assert "actorJwt" in policy
+    assert "agentgateway" in policy
+    assert "expirationSeconds: 900" in policy
     assert "credentialUri" not in policy
     adapter.close()
 

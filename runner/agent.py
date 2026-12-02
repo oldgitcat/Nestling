@@ -46,6 +46,8 @@ TRUST_BUNDLE = os.environ.get(
 # actor never holds the secret. goose only needs a non-empty value so it sends
 # the Authorization header that the policy names.
 API_KEY_PLACEHOLDER = "injected-by-egress-gateway"
+ACTOR_HEADER = "x-nestling-actor"
+ACTOR_PLACEHOLDER = "injected-by-egress-gateway"
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 JSON_START = re.compile(r"[{\[]")
@@ -234,10 +236,13 @@ def goose_env(model: dict, traceparent: object = None) -> dict:
             "SSL_CERT_FILE": TRUST_BUNDLE,
         }
     )
-    # Do not inherit or merge custom headers; only our validated value is sent.
+    # Do not inherit or merge custom headers; only our validated values are
+    # sent. The actor header is a placeholder for the egress gateway.
     env.pop("OPENAI_CUSTOM_HEADERS", None)
+    headers = [f"{ACTOR_HEADER}={ACTOR_PLACEHOLDER}"]
     if traceparent := validated_traceparent(traceparent):
-        env["OPENAI_CUSTOM_HEADERS"] = f"traceparent={traceparent}"
+        headers.insert(0, f"traceparent={traceparent}")
+    env["OPENAI_CUSTOM_HEADERS"] = ",".join(headers)
     os.makedirs(env["HOME"], exist_ok=True)
     return env
 

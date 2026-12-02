@@ -33,6 +33,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
   Job-Retention und paginierte Jobs mit Suche.
 - Traces von App, agentgateway und Substrate über einen OTel-Collector nach
   Jaeger und Tempo.
+- LLM-Aufrufe sind mit einem signierten Substrate-Actor-JWT authentifiziert;
+  agentgateway-Spans tragen `nestling.actor.sub`.
 
 ## Architektur
 
@@ -162,7 +164,7 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_MODEL_BASE_URL` | OpenAI-kompatibler Endpunkt (agentgateway) |
 | `NESTLING_MODEL_ID` | Client-Modell-ID; muss zu `AgentgatewayModel.match.model` passen |
 | `NESTLING_MODEL_CREDENTIAL_URI` | Nur für HTTPS-Credential-Injection |
-| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-subagents` |
+| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-actorauth` |
 | `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
 | `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
@@ -213,7 +215,9 @@ einen bereits abgesicherten internen Zugang.
 - Die MicroVM erhält keine Storage-, DB- oder Kubernetes-Credentials.
 - Der Provider-Key (im Beispiel OpenRouter) liegt nur im Secret
   `agentgateway-system/openrouter-api-key`.
-- Die Sandbox erreicht ausschließlich agentgateway.
+- Die Sandbox erreicht ausschließlich agentgateway. Jeder Modellaufruf trägt
+  ein vom Egress-Gateway eingesetztes, signiertes Actor-JWT; ohne gültiges
+  Token antwortet agentgateway mit `401`.
 - Grafana (`admin`/`admin`), Loki und die übrigen Observability-Dienste sind
   nicht gehärtet und nur für die Dev-Umgebung gedacht.
 - Prompts, Tool-Argumente und Dateiinhalte können über das Modell den
@@ -270,6 +274,11 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   anderer Provider braucht ein passendes `AgentgatewayModel` und
   `NESTLING_MODEL_ID`; der App-Code bleibt provider-agnostisch.
 - agentgateway muss laufen; ohne Gateway schlagen Jobs fehl.
+- Die agentgateway-JWT-Policy enthält den öffentlichen JWKS des
+  Substrate-IdP als Inline-Snapshot. Nach einer Actor-JWT-Schlüsselrotation
+  muss er aktualisiert werden. Ältere Runner-Templates ohne den
+  Actor-Platzhalter bekommen unter `Strict` `401`; Rollback erfordert
+  zusätzlich `Optional` oder das Entfernen der JWT-Policy.
 - Genau eine App-Replica, weil der Cleanup-Reaper nicht doppelt laufen darf.
   Mehr Replicas brauchen Leader-Election oder einen separaten Reaper.
 - Zwei Jobs gleichzeitig; weitere warten in der Queue. Die UI zeigt maximal
