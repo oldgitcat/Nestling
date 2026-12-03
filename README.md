@@ -30,12 +30,12 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 - **Zwei Jobs gleichzeitig** (`NESTLING_JOB_CONCURRENCY`, Default 2); weitere
   Jobs warten in der Queue. Ein Burst von 100 Jobs startet keine 100 VMs.
 - Live-Transkripte in der GUI, archiviert in Loki; per-Job-Buttons für
-  Grafana-Logs und Tempo-Traces.
+  Grafana-Logs und -Traces.
 - `delegate`-Subagents als eigene `goose.subagent`-Spans unter dem Job-Trace.
 - Readiness-/Liveness-Probes, Prometheus-Metriken, Reaper-Leader-Lock,
   Job-Retention und paginierte Jobs mit Suche.
 - Traces von App, agentgateway und Substrate über einen OTel-Collector nach
-  Jaeger und Tempo.
+  Jaeger.
 - LLM-Aufrufe sind mit einem signierten Substrate-Actor-JWT authentifiziert;
   agentgateway-Spans tragen `nestling.actor.sub`.
 
@@ -52,7 +52,7 @@ flowchart TB
     R --> G[goose]
     G --> AGW[agentgateway]
     AGW --> OR[OpenRouter]
-    A --> LGTM[Grafana LGTM<br/>Grafana · Loki · Tempo · Prometheus]
+    A --> LGTM[Grafana LGTM<br/>Grafana · Loki · Prometheus]
     A --> COL[OTel-Collector]
     COL --> LGTM
     COL --> JAEGER[(Jaeger)]
@@ -80,13 +80,13 @@ POST /api/jobs
 |---|---|
 | Backend und UI | FastAPI, Jinja2, serverseitig gerendert |
 | Workflow | DBOS Transact 3.6 |
-| Metadaten | PostgreSQL 17 |
+| Metadaten | PostgreSQL 18 in `ate-system` (eigene Datenbank, gemeinsam mit Substrate) |
 | Dateien | RustFS (S3-kompatibel) |
 | Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
 | Agent | goose 1.60.2 |
 | Modellzugriff | agentgateway v1.7.0; Provider/Modell konfigurierbar (Beispiel: OpenRouter) |
 | Logs | Loki 3.7.10 im Grafana-LGTM-Pod |
-| Traces | Tempo 3.1.1 im Grafana-LGTM-Pod und Jaeger 2.22 |
+| Traces | Jaeger 2.20 (Badger auf PVC, 14-Tage-Retention; Datenquelle für Grafana) |
 | Metriken | Prometheus 3.16.0 im Grafana-LGTM-Pod |
 | Dashboards | Grafana 13.3.1 im Grafana-LGTM-Pod |
 | Deployment | Kubernetes-Manifeste, `kubectl apply` / `kubectl apply -k` |
@@ -112,7 +112,6 @@ kubectl -n telemetry port-forward svc/grafana 3000:80
 kubectl -n otel-system port-forward svc/jaeger 16686:16686
 kubectl -n telemetry port-forward svc/prometheus 9090:9090
 kubectl -n telemetry port-forward svc/loki 3100:3100
-kubectl -n telemetry port-forward svc/tempo 3200:3200
 ```
 
 Dann <http://127.0.0.1:8080> öffnen und einen Job anlegen. Das Modell muss
@@ -179,7 +178,8 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
 | `NESTLING_LOKI_URL` | Loki-Push für das Transkript-Archiv; leer deaktiviert |
 | `NESTLING_JOB_RETENTION_DAYS` | Aufbewahrung terminaler Jobs und Artefakte; `0` deaktiviert |
-| `NESTLING_GRAFANA_URL` | Browser-URL für Logs- und Trace-Buttons |
+| `NESTLING_GRAFANA_URL` | Browser-URL für Logs- und Trace-Dashboard |
+| `NESTLING_GRAFANA_TRACE_DASHBOARD` | Grafana-Dashboard für einen Job-Trace, Default `nestling-trace` |
 | `NESTLING_OTLP_TRACES_URL` | OTLP-Endpunkt des Collectors |
 
 Die vollständige Liste inklusive Datei- und Ausgabelimits steht in
@@ -194,22 +194,23 @@ in die ConfigMap.
 | Grafana | <http://127.0.0.1:3000> | `admin` / `admin` |
 | Prometheus | <http://127.0.0.1:9090> | im Grafana-LGTM-Pod |
 | Loki | <http://127.0.0.1:3100> | Logs, 7-Tage-Retention (PVC) |
-| Tempo | <http://127.0.0.1:3200> | Trace-Backend für Grafana, 14-Tage-Retention (PVC) |
-| Jaeger | <http://127.0.0.1:16686> | eigene Trace-UI |
+| Jaeger | <http://127.0.0.1:16686> | Trace-Backend und eigene Trace-UI, 14-Tage-Retention (PVC) |
 | agentgateway UI | <http://127.0.0.1:15000/ui/> | Gateway-Zustand |
 
 Grafana-Dashboards:
 
-- **Agentgateway:** Requests, Latenz, Tokens, LLM-Traces.
-- **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler.
-- **Nestling Jobs:** Job-Traces in Tempo.
+- **Agentgateway:** Requests, Latenz, Tokens, LLM-Traces aus Jaeger.
+- **Substrate:** Worker-Zustände, Restore-Zeiten, Router-Fehler, API-Traces aus Jaeger.
+- **Nestling Jobs:** Job-Traces aus Jaeger; Klick auf die Trace-ID öffnet den Trace in Grafana.
 - **Nestling Trace:** einzelner Job-Trace per Trace-ID.
 - **Nestling Logs:** archiviertes goose-Transkript und stderr, Job-Liste/Dropdown, 30-s-Refresh.
 
-Alle Traces laufen über den OTel-Collector und werden nach **Jaeger und
-Tempo** exportiert. Grafana und die Job-Seite nutzen Tempo, weil Jaeger 2.22
-die von Grafana erwartete Legacy-Query-API nicht mehr anbietet. Jaeger bleibt
-als optionale zweite Trace-UI verfügbar.
+Alle Traces laufen über den OTel-Collector und werden ausschließlich in
+**Jaeger** gespeichert. Grafana nutzt Jaeger als Datenquelle (Suche,
+Trace-Ansicht, Service-Graph, Trace-zu-Logs nach Loki); die Job-Seite verlinkt
+den Trace in das Dashboard **Nestling Trace**. Jaeger ist auf **2.20.0**
+gepinnt: Grafanas Jaeger-Plugin fragt noch die v1-Query-API ab, die Jaeger 2.21
+entfernt hat. Sobald das Plugin die v3-API nutzt, kann der Pin entfallen.
 
 ## Sicherheit und Betriebsgrenze
 
@@ -251,7 +252,7 @@ aus und räumt ihn wieder auf. Voraussetzung: `.venv` mit
 
 docker run -d --rm --name nestling-test-pg \
   -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling \
-  -e POSTGRES_DB=nestling -p 55432:5432 postgres:17-alpine
+  -e POSTGRES_DB=nestling -p 55432:5432 postgres:18-alpine
 
 NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
   .venv/bin/pytest -q
@@ -295,10 +296,11 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
 - Keine automatische Wiederholung fehlgeschlagener Agentenläufe und keine
   Bewertung der Antwortqualität.
 - Der Grafana-LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`).
-  Logs, Metriken und Traces überleben Pod-Neustarts. Retention: Loki 7 Tage,
-  Prometheus 15 Tage, Tempo 14 Tage. Es gibt kein Backup; bei Verlust des
+  Logs und Metriken überleben Pod-Neustarts. Retention: Loki 7 Tage,
+  Prometheus 15 Tage. Jaeger speichert Traces auf dem PVC `jaeger-data`
+  (5 GiB) mit 14 Tagen Retention. Es gibt kein Backup; bei Verlust des
   kind-Nodes ist die Telemetrie weg. Die Jobdaten liegen unabhängig davon in
-  PostgreSQL und RustFS.
+  PostgreSQL (`ate-system`) und RustFS.
 - goose ist mit ca. 204 MB im Standard-Runner-Image enthalten; der erste Pull
   ist entsprechend groß.
 - Das optionale REA-Image ist mehrere GiB groß und braucht einen eigenen

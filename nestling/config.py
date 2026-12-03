@@ -72,10 +72,12 @@ class Config:
     runner_profiles: tuple[RunnerProfile, ...] = ()
     default_runner_profile: str = "standard"
 
-    # Browser-facing Grafana link for per-job logs and traces. Empty hides the
+    # Browser-facing Grafana links for per-job logs and traces (the trace
+    # dashboard reads the trace from Jaeger). Empty hides the corresponding
     # buttons.
     grafana_url: str = "http://127.0.0.1:3000"
     grafana_logs_dashboard: str = "nestling-logs"
+    grafana_trace_dashboard: str = "nestling-trace"
 
     @property
     def profiles(self) -> tuple[RunnerProfile, ...]:
@@ -189,6 +191,7 @@ def load_config() -> Config:
         default_runner_profile=default_profile,
         grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:3000"),
         grafana_logs_dashboard=_env("NESTLING_GRAFANA_LOGS_DASHBOARD", "nestling-logs"),
+        grafana_trace_dashboard=_env("NESTLING_GRAFANA_TRACE_DASHBOARD", "nestling-trace"),
     )
     _validate(cfg)
     return cfg

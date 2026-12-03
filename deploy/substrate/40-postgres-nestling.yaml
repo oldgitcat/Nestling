@@ -1,0 +1,54 @@
+# Let Nestling use Substrate's PostgreSQL instead of running its own server.
+#
+# Applied with server-side apply after Substrate's manifests:
+#
+#   kubectl apply --server-side --force-conflicts -f deploy/substrate/40-postgres-nestling.yaml
+#
+# The ConfigMap is a partial object. It replaces only `pg_hba.conf`; the other
+# keys stay owned by Substrate's install. That file must therefore mirror
+# Substrate's version plus the Nestling line, so re-check it after a Substrate
+# upgrade. The postgres pod's tls-reloader sidecar notices the projected change
+# and reloads the server.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: ate-system
+data:
+  pg_hba.conf: |
+    # Local socket access is limited to processes in this pod and is used by
+    # health checks, the workload's idempotent database bootstrap, and the
+    # tls-reloader sidecar's configuration reloads.
+    local all all trust
+    # The setup user is local-only; application pods never receive it.
+    hostssl all postgres all reject
+    # Client certificate CNs must match the requested database username.
+    hostssl atepg substrate_owner_user,substrate_readwrite_user all cert
+    # Nestling authenticates with a password over TLS and may reach only its
+    # own database.
+    hostssl nestling nestling all scram-sha-256
+---
+# Substrate denies ingress by default. NetworkPolicy objects are additive, so
+# this opens the Nestling path without touching Substrate's own policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-postgres
+  namespace: ate-system
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: nestling-app
+      ports:
+        - protocol: TCP
+          port: 5432

@@ -2,9 +2,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 # Observability for agentgateway and Substrate, as plain Kubernetes objects.
-# One Grafana LGTM container provides Grafana, Loki, Tempo, Prometheus and an
-# OpenTelemetry Collector; this directory only adds the Nestling-specific
-# scrape configuration, alert rules and dashboards.
+# One Grafana container provides Grafana, Loki, Prometheus and an OpenTelemetry
+# Collector; this directory only adds the Nestling-specific scrape
+# configuration, alert rules and dashboards.
 #
 #   kubectl apply -k deploy/observability
 #
@@ -21,6 +21,14 @@ configMapGenerator:
     files:
       - prometheus.yml
       - nestling-rules.yml
+    options:
+      disableNameSuffixHash: true
+  - name: lgtm-runtime
+    namespace: telemetry
+    files:
+      - lgtm/run-all.sh
+      - lgtm/grafana-datasources.yaml
+      - lgtm/otelcol-config.yaml
     options:
       disableNameSuffixHash: true
   - name: grafana-dashboards

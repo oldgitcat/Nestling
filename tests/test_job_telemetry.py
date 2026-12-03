@@ -72,8 +72,8 @@ def test_subagent_span_is_grouped_under_the_delegate_tool():
     assert "do-not-export" not in json.dumps(payload)
 
 
-def test_grafana_trace_url_opens_tempo_dashboard():
-    url = telemetry.grafana_trace_url("http://grafana:3000/", "a" * 32)
+def test_grafana_trace_url_opens_the_trace_dashboard():
+    url = telemetry.grafana_trace_url("http://grafana:3000/", "nestling-trace", "a" * 32)
     assert url.startswith("http://grafana:3000/d/nestling-trace?")
     assert "var-trace_id=" + "a" * 32 in url
     assert url.endswith("&kiosk")

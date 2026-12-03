@@ -19,7 +19,7 @@ test:
 	@docker rm -f nestling-test-pg >/dev/null 2>&1 || true
 	@docker run -d --rm --name nestling-test-pg \
 		-e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
-		-p 55432:5432 postgres:17-alpine >/dev/null
+		-p 55432:5432 postgres:18-alpine >/dev/null
 	@trap 'docker stop nestling-test-pg >/dev/null 2>&1 || true' EXIT; \
 		for i in $$(seq 1 30); do \
 			docker exec nestling-test-pg pg_isready -U nestling -d nestling >/dev/null 2>&1 && break; \

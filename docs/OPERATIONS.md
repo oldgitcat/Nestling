@@ -53,12 +53,13 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | Runner-Image | `python:3.12-slim` + goose 1.60.2 (stdlib-Runner) |
 | goose | 1.60.2, Provider `openai` gegen einen OpenAI-kompatiblen Endpunkt |
 | DBOS Transact | 3.6.0 |
-| PostgreSQL | 17 (alpine) |
+| PostgreSQL | 18 (alpine, in `ate-system`; eigene Datenbank für Nestling) |
 | RustFS | 1.0.3 |
 | App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
 | Modellendpunkt | agentgateway v1.7.0; Beispiel OpenRouter, Modell/Provider im `AgentgatewayModel` konfigurierbar |
 | agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
-| Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Tempo 3.1.1, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod) |
+| Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod, ohne Tempo) |
+| Jaeger | 2.20.0 mit Badger auf PVC, 14 Tage Retention (v1-Query-API für Grafana) |
 
 ## Voraussetzungen
 
@@ -204,6 +205,41 @@ Wichtig: Den Modellschlüssel niemals in eine Datei im Repository schreiben.
 Falls er versehentlich in einer Datei, einem Build-Kontext oder in der
 Shell-History gelandet ist, bei OpenRouter rotieren und das Secret neu setzen.
 
+### PostgreSQL
+
+Nestling nutzt Substrates PostgreSQL in `ate-system` mit eigener Rolle und
+Datenbank. Zuerst die partielle Konfiguration anwenden (ergänzt
+`pg_hba.conf` und öffnet die NetworkPolicy), dann Rolle und Datenbank
+anlegen:
+
+```sh
+kubectl apply --server-side --field-manager=nestling-postgres --force-conflicts \
+  -f deploy/substrate/40-postgres-nestling.yaml
+PW=$(kubectl -n nestling get secret nestling-secrets \
+  -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+kubectl -n ate-system exec -i postgres-0 -c postgres -- \
+  psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" \
+  < deploy/substrate/postgres-nestling.sql
+```
+
+`40-postgres-nestling.yaml` enthält die vollständige `pg_hba.conf`, weil ein
+ConfigMap-Key nicht ergänzt werden kann. Nach einem Substrate-Upgrade mit dem
+Upstream-Manifest vergleichen. Die Verbindungs-URL setzt
+`channel_binding=disable`, weil libpq den Hash des Ed25519-signierten
+Server-Zertifikats nicht bilden kann; TLS und SCRAM bleiben aktiv.
+Bestehende Daten einmalig umziehen:
+
+```sh
+kubectl -n nestling scale deploy/nestling-app --replicas=0
+kubectl -n nestling exec deploy/nestling-postgres -- \
+  pg_dump -U nestling -d nestling > /tmp/nestling.sql
+kubectl -n ate-system exec -i postgres-0 -c postgres -- \
+  psql -U nestling -d nestling < /tmp/nestling.sql
+kubectl -n nestling scale deploy/nestling-app --replicas=1
+kubectl -n nestling delete deploy/nestling-postgres
+kubectl -n nestling delete pvc nestling-postgres
+```
+
 Nicht geheime Werte stehen in `deploy/core/42-configmap.yaml`;
 `NESTLING_MODEL_BASE_URL` ist standardmäßig
 `http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1`, und
@@ -330,12 +366,23 @@ Helm-Release, kein Script, kein Sidecar. Was im Repo steht, läuft:
 
 ```sh
 kubectl apply -k deploy/observability
+kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
+  -k deploy/observability/jaeger
 ```
 
 - `10-lgtm.yaml` – **ein** Pod `otel-lgtm` mit Grafana 13.3.1, Loki 3.7.10,
-  Tempo 3.1.1, Prometheus 3.16.0 und einem OpenTelemetry Collector. OTLP
-  lauscht auf 4317 (gRPC) und 4318 (HTTP); Grafana auf 3000, Loki auf 3100,
-  Tempo auf 3200, Prometheus auf 9090.
+  Prometheus 3.16.0 und einem OpenTelemetry Collector. Tempo ist abgeschaltet:
+  `lgtm/run-all.sh` startet die übrigen Komponenten, und eigene Datasource-
+  und Collector-Dateien ersetzen die Tempo-Verweise des Images. OTLP lauscht
+  auf 4317 (gRPC) und 4318 (HTTP); Grafana auf 3000, Loki auf 3100,
+  Prometheus auf 9090.
+- `jaeger/` – persistenter Speicher für Substrates Jaeger-Deployment in
+  `otel-system` (Badger auf dem PVC `jaeger-data`, 14 Tage Retention) und
+  Pin auf 2.20.0. 2.21 hat die v1-Query-API entfernt, die Grafanas
+  Jaeger-Datasource noch aufruft
+  ([grafana/grafana-jaeger-datasource#87](https://github.com/grafana/grafana-jaeger-datasource/issues/87)).
+  Wird getrennt per Server-Side-Apply angewendet, weil es in ein fremdes
+  Deployment hineinpatcht.
 - `prometheus.yml` – Scrape-Jobs für agentgateway, die annotierten
   Nestling-/Substrate-Pods und den OTel-Collector. Die Datei wird per
   ConfigMap unter `/otel-lgtm/prometheus.yaml` gemountet. Nach Änderungen
@@ -343,9 +390,10 @@ kubectl apply -k deploy/observability
   `POST /-/reload` neu laden, ohne die TSDB zu verlieren).
 - `nestling-rules.yml` – Alert-Regeln für Queue-Alter, Cleanup-Fehler und
   Failure-Bursts.
-- Die Service-Namen `grafana`, `loki`, `tempo` und `prometheus` bleiben als
+- Die Service-Namen `grafana`, `loki` und `prometheus` bleiben als
   Aliase erhalten. Die App pusht das Transkript weiterhin an `loki:3100`, und die
-  Port-Forwards aus der README funktionieren unverändert.
+  Port-Forwards aus der README funktionieren unverändert. Traces liegen
+  ausschließlich in Jaeger (`otel-system`).
 
 Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
 ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
@@ -372,24 +420,30 @@ Grafana: <http://127.0.0.1:3000> (`admin` / `admin`)
 kubectl -n telemetry port-forward svc/grafana 3000:80
 ```
 
-- **Dashboard → Agentgateway**: Requests, Latenz, Tokens, Time-to-first-token
-  und die Tabelle **LLM traces** unter **Traces (Tempo)**.
+- **Dashboard → Agentgateway**: Requests, Latenz, Tokens,
+  Time-to-first-token und die Tabelle **LLM traces** aus Jaeger.
 - **Dashboard → Substrate**: Worker-Zustände, gewünschte/bereite Worker,
-  p95-Restore-Zeiten pro Phase, Router-Fehler und die Tabelle **Substrate traces**.
+  p95-Restore-Zeiten pro Phase, Router-Fehler und die Tabelle
+  **Substrate API traces** aus Jaeger.
   Der Namespace-Filter der Metrik-Panels startet auf `nestling`.
-- **Explore → Tempo**: `{resource.service.name="agentgateway"}` für LLM-Spans
-  oder `{resource.service.name="ateapi"}` für Substrate-API-Spans. Ein
-  gefundener Trace lässt sich auch direkt per Trace-ID öffnen. In Grafana
-  nutzt Tempo die HTTP-Abfrage-API auf Port 3200; gRPC-Query-Streaming ist
-  in der provisionierten Datenquelle deaktiviert.
-- Der LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`). Logs,
-  Metriken und Traces überleben Pod-Neustarts. Retention: Loki 7 Tage
-  (`LOKI_EXTRA_ARGS`), Prometheus 15 Tage (Default), Tempo 14 Tage (Default).
-  Es gibt kein Backup; bei Verlust des kind-Nodes ist die Telemetrie weg.
-  Die Jobdaten selbst liegen in PostgreSQL und RustFS und sind davon nicht
-  betroffen.
-- Neue Traces erscheinen im LGTM-Tempo nach wenigen Sekunden. Jaeger bleibt
-  die sofortige Trace-UI und ist für die Job-Detailseite maßgeblich.
+- **Dashboard → Nestling Jobs**: Job-Traces aus Jaeger. Ein Klick auf die
+  Trace-ID öffnet den Trace im Dashboard **Nestling Trace**.
+- **Dashboard → Nestling Trace**: öffnet einen Trace per `var-trace_id`; die
+  Job-Seite verlinkt genau dorthin.
+- **Dashboard → Nestling Logs**: archiviertes goose-Transkript und stderr.
+- **Explore → Jaeger**: Service wählen, Operation/Tags filtern, Trace öffnen.
+  Der Service-Graph der Datenquelle nutzt die Dependencies-API; Spans verlinken
+  per Trace-ID in Loki. Die Jaeger-UI bleibt unter
+  <http://127.0.0.1:16686> erreichbar:
+  ```sh
+  kubectl -n otel-system port-forward svc/jaeger 16686:16686
+  ```
+- Der LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`). Logs und
+  Metriken überleben Pod-Neustarts. Retention: Loki 7 Tage
+  (`LOKI_EXTRA_ARGS`), Prometheus 15 Tage (Default). Jaeger speichert auf dem
+  PVC `jaeger-data` (5 GiB) mit 14 Tagen Retention. Es gibt kein Backup; bei
+  Verlust des kind-Nodes ist die Telemetrie weg. Die Jobdaten selbst liegen in
+  PostgreSQL (`ate-system`) und RustFS und sind davon nicht betroffen.
 
 #### Gemeinsame Trace-Ansicht
 
@@ -404,28 +458,30 @@ kubectl -n otel-system rollout status deployment/opentelemetry-collector
 kubectl ate get actor -a nestling --trace
 ```
 
-Der Collector exportiert **alle** Spans nach Jaeger **und** Tempo. Das gilt für
+Der Collector exportiert **alle** Spans nach Jaeger. Das gilt für
 Substrate-Spans, die Nestling-Job-Spans aus der App und seit der Umstellung
 auch für die agentgateway-Spans: `deploy/agentgateway/20-tracing.yaml` zeigt
-auf den Collector statt direkt auf Tempo. Dadurch enthält derselbe Trace in
-beiden Backends `nestling`, `agentgateway` und – soweit vorhanden – Substrate.
+auf den Collector. Dadurch enthält derselbe Trace in Jaeger `nestling`,
+`agentgateway` und – soweit vorhanden – Substrate.
 Es gibt keinen Import alter Jaeger-Traces und keine automatische
 Ende-zu-Ende-Korrelation zwischen Substrate und Nestling; Nestling korreliert
 seine Jobs per `traceparent` mit den LLM-Aufrufen von goose.
 
-Grafana ist die primäre Trace-UI. Die Dashboards **Nestling Jobs**,
-**Nestling Trace** und **Substrate** nutzen Tempo; **Nestling Logs** nutzt
-Loki. Jaeger bleibt als optionale zweite UI unter `http://127.0.0.1:16686`
-erreichbar; die Job-Seite verlinkt direkt in das Dashboard **Nestling Trace**.
+Grafana liest Traces über die provisionierte Jaeger-Datasource (`uid:
+jaeger`); **Nestling Jobs**, **Nestling Trace**, die LLM-Traces im
+Agentgateway-Dashboard und die API-Traces im Substrate-Dashboard nutzen sie.
+**Nestling Logs** nutzt Loki. Die Job-Seite verlinkt in **Nestling Trace**.
+Alte Tempo-Traces sind nicht mehr erreichbar; die Dateien unter `/data/tempo`
+im LGTM-PVC können gelöscht werden, sobald sie nicht mehr gebraucht werden.
 
 #### Goose-Skills im Job-Trace
 
-Im Dashboard **Nestling Jobs → Job traces** eine Trace-ID öffnen. `nestling.job`
+Im Dashboard **Nestling Trace** (oder in der Jaeger-UI) die Job-Trace-ID
+öffnen. `nestling.job`
 zeigt Jobstatus, Laufzeit und die von goose gemeldeten Token-Zähler (falls
 verfügbar). Seine `goose.tool`-Spans zeigen Toolnamen und Ergebnisstatus. Ihre
 Zeitangaben stammen aus Goose-Nachrichten in Sekundenauflösung; sie sind keine
-präzisen Tool-Zeitmessungen. Tempo zeigt neue Traces nach wenigen Sekunden;
-für die sofortige Ansicht bleibt Jaeger verfügbar.
+präzisen Tool-Zeitmessungen.
 
 - `goose.skill.configured` ist ein Ereignis für einen vor Ausführung gefundenen
   Skill, kein Benutzungsnachweis. `developer` ist eine konfigurierte Extension,
@@ -484,7 +540,7 @@ nestling.job
 
 Der Span trägt die Subagent-Session-ID, den Status (`completed`, `error` oder
 `unknown`) und die Zeitfenster aus den Goose-Systemnachrichten. Die
-Delegations-Instruktionen selbst werden nicht in Tempo exportiert.
+Delegations-Instruktionen selbst werden nicht nach Jaeger exportiert.
 
 Wichtig: Der `goose run --output-format stream-json`-Hauptstrom enthält nur
 die Delegations-Hülle und Statusmeldungen, nicht die einzelnen Tool-Aufrufe
@@ -554,8 +610,8 @@ Job-Transkripte kommen weiterhin über den App-Relay nach Loki.
 
 > Installation ohne Internetzugang: [AIRGAPPED.md](AIRGAPPED.md).
 
-Reihenfolge: Daten zuerst, dann die App (sie prüft Postgres und RustFS beim
-Start; bei Fehlschlag startet Kubernetes den Pod neu).
+Reihenfolge: Datenbank und RustFS zuerst, dann die App (sie prüft Postgres und
+RustFS beim Start; bei Fehlschlag startet Kubernetes den Pod neu).
 
 ```sh
 kubectl apply -k deploy/core
@@ -644,7 +700,7 @@ keine zurückgebliebenen Actors, 3 Worker-Pods, 17 idle DBOS-Pool-Verbindungen
 ```sh
 curl -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
 kubectl -n nestling logs deploy/nestling-app --tail=100
-kubectl -n nestling exec deploy/nestling-postgres -- psql -U nestling -d nestling \
+kubectl -n ate-system exec postgres-0 -c postgres -- psql -U nestling -d nestling \
   -c "select id, status, error_code, left(error,200) from jobs order by created_at desc limit 5;"
 kubectl ate get actor -a nestling
 ```
@@ -676,8 +732,9 @@ und in den App-Logs steht kein `sk-or-v1`.
 
 ## Persistenz und Neustart
 
-Postgres und RustFS nutzen PVCs. Ein App-Neustart (`rollout restart`) erhält
-Jobs, Antworten und Artefakte; geprüft mit einem abgeschlossenen Job
+PostgreSQL (in `ate-system`) und RustFS nutzen PVCs. Ein App-Neustart
+(`rollout restart`) erhält Jobs, Antworten und Artefakte; geprüft mit einem
+abgeschlossenen Job
 (Download nach Neustart = HTTP 200).
 
 DBOS journalliert die Workflow-Schritte. Beim Start werden nicht
@@ -704,8 +761,10 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Streaming:** Uploads werden nicht mehr komplett im App-Speicher gehalten;
   sie gehen als Stream nach RustFS. Outputs werden über einen begrenzten
   Spooled-Temporary-Stream veröffentlicht.
-- **Netzwerk:** `deploy/core/46-network-policy.yaml` erlaubt PostgreSQL und
-  RustFS nur Ingress vom App-Pod. Weitere Egress-Pfade bleiben bewusst offen,
+- **Netzwerk:** `deploy/core/46-network-policy.yaml` erlaubt RustFS nur
+  Ingress vom App-Pod. PostgreSQL läuft in `ate-system`;
+  `deploy/substrate/40-postgres-nestling.yaml` öffnet den Zugriff aus
+  `nestling` auf Port 5432. Weitere Egress-Pfade bleiben bewusst offen,
   weil der Adapter Substrate und die Kubernetes-API erreicht.
 - **Shutdown:** Beim App-Stopp werden Reaper und DBOS kurz drainiert, dann
   Verbindungspool und Loki geschlossen. Nicht abgeschlossene Workflows werden
@@ -726,7 +785,7 @@ Suite aus und räumt ihn wieder auf. Manuell:
 # API- und Workflow-Tests brauchen ein Postgres; reine Unit-Tests laufen ohne
 docker run -d --rm --name nestling-test-pg \
   -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
-  -p 55432:5432 postgres:17-alpine
+  -p 55432:5432 postgres:18-alpine
 
 NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
   .venv/bin/pytest -q
@@ -779,16 +838,18 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   `openrouter-api-key` in `agentgateway-system`; bei einem anderen Provider
   entsprechendes Secret dort anlegen. Für den `https`-Fallback
   (Credential-Injection) muss es zusätzlich in `nestling` liegen.
-- **Jaeger nicht als Grafana-Datasource**: Jaeger 2.22 bietet die
-  Legacy-Query-API nicht mehr, die Grafanas Jaeger-Datasource erwartet. Die
-  Grafana-Trace-Ansicht nutzt deshalb Tempo. Jaeger enthält dieselben Traces
-  und ist über die eigene UI erreichbar. Tempo speichert auf dem
-  `lgtm-data`-PVC (Traces überleben Pod-Neustarts); Jaeger nutzt weiterhin
-  `emptyDir`.
+- **Jaeger ist auf 2.20.0 gepinnt**: Grafanas Jaeger-Plugin fragt die
+  v1-Query-API ab (`/api/services`, `/api/traces`). Jaeger 2.21 hat sie
+  entfernt; 2.20.0 ist die letzte Version, mit der die Datenquelle vollständig
+  funktioniert. Sobald
+  [grafana/grafana-jaeger-datasource#87](https://github.com/grafana/grafana-jaeger-datasource/issues/87)
+  gemerged und veröffentlicht ist, kann der Image-Pin in
+  `deploy/observability/jaeger/11-jaeger.yaml` entfallen.
+  Jaeger speichert auf dem PVC `jaeger-data` (14 Tage Retention).
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
-  nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki, Tempo,
-  Prometheus und Grafana auf dem PVC `lgtm-data` (10 GiB, `local-path`).
-  Retention: Loki 7 Tage, Prometheus 15 Tage, Tempo 14 Tage. Es gibt kein
+  nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki und
+  Prometheus auf dem PVC `lgtm-data` (10 GiB, `local-path`).
+  Retention: Loki 7 Tage, Prometheus 15 Tage, Jaeger 14 Tage. Es gibt kein
   Backup; bei Verlust des kind-Nodes ist die Telemetrie weg, die Jobdaten in
   PostgreSQL/RustFS bleiben erhalten.
 - **MITM-Trust** (nur `https`-Fallback): Der Actor braucht das

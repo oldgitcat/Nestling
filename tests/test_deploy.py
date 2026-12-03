@@ -75,7 +75,73 @@ def test_observability_is_one_digest_pinned_lgtm_pod():
     assert pvc["spec"]["resources"]["requests"]["storage"] == "10Gi"
 
     services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
-    assert {"otel-lgtm", "grafana", "loki", "tempo", "prometheus"} <= services
+    assert {"otel-lgtm", "grafana", "loki", "prometheus"} <= services
+    assert "tempo" not in services
+
+
+def test_lgtm_does_not_start_tempo():
+    documents = _load_all(ROOT / "deploy/observability/10-lgtm.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+
+    assert container["command"] == ["/bin/bash", "/otel-lgtm/nestling/run-all.sh"]
+    assert "tempo-http" not in {port["name"] for port in container["ports"]}
+    assert not any(item["name"].startswith("TEMPO") for item in container["env"])
+
+
+def test_grafana_uses_jaeger_for_traces():
+    config = _load(ROOT / "deploy/observability/lgtm/grafana-datasources.yaml")
+    sources = {item["name"]: item for item in config["datasources"]}
+
+    assert sources["Jaeger"]["uid"] == "jaeger"
+    assert "jaeger.otel-system.svc.cluster.local" in sources["Jaeger"]["url"]
+    assert "Tempo" not in sources
+
+
+def test_jaeger_is_pinned_to_the_v1_query_api():
+    documents = _load_all(ROOT / "deploy/observability/jaeger/11-jaeger.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
+
+    # 2.21 removed the v1 API that Grafana's Jaeger data source still calls.
+    assert "jaeger:2.20.0@" in image
+    assert "@sha256:" in image
+
+
+def test_dashboards_have_no_tempo_datasource():
+    for path in (ROOT / "deploy/observability/dashboards").glob("*.json"):
+        text = path.read_text(encoding="utf-8")
+        assert '"tempo"' not in text, path.name
+
+
+def test_collector_does_not_send_traces_to_lgtm():
+    config = _load(ROOT / "deploy/observability/substrate/collector/lgtm.yaml")
+    traces = config["service"]["pipelines"].get("traces")
+    assert traces is None or "otlp/lgtm" not in traces["exporters"]
+
+
+def test_jaeger_stores_traces_on_a_volume():
+    documents = _load_all(ROOT / "deploy/observability/jaeger/11-jaeger.yaml")
+    config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
+    jaeger = yaml.safe_load(config["data"]["jaeger.yaml"])
+    backend = jaeger["extensions"]["jaeger_storage"]["backends"]["nestling_store"]["badger"]
+    assert backend["ephemeral"] is False
+    assert backend["ttl"]["spans"] == "336h"
+
+    pvc = next(doc for doc in documents if doc.get("kind") == "PersistentVolumeClaim")
+    assert pvc["metadata"]["name"] == "jaeger-data"
+
+
+def test_app_uses_substrate_postgres():
+    documents = _load_all(ROOT / "deploy/core/44-app.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+
+    assert "postgres.ate-system.svc" in env["NESTLING_POSTGRES_URL"]
+    assert "sslmode=require" in env["NESTLING_POSTGRES_URL"]
+    assert "channel_binding=disable" in env["NESTLING_POSTGRES_URL"]
+    assert env["NESTLING_DBOS_SYSTEM_DATABASE_URL"] == env["NESTLING_POSTGRES_URL"]
 
 
 def test_prometheus_scrapes_gateway_collector_and_pods():

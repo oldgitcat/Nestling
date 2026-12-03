@@ -3,7 +3,7 @@
   "title": "Nestling Jobs",
   "description": "Open a job trace to inspect Goose tool calls, reported skill loads, LLM requests and job status.",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "timezone": "browser",
   "time": {"from": "now-2h", "to": "now"},
   "refresh": "30s",
@@ -12,14 +12,14 @@
       "id": 1,
       "type": "table",
       "title": "Job traces",
-      "description": "Shows new Nestling jobs in the selected period. Click a trace ID to see job, tool and LLM spans.",
-      "datasource": {"uid": "tempo", "type": "tempo"},
+      "description": "Shows Nestling job traces from Jaeger in the selected period. Click a Trace ID to open it in Grafana.",
+      "datasource": {"uid": "jaeger", "type": "jaeger"},
       "gridPos": {"x": 0, "y": 0, "w": 24, "h": 14},
       "targets": [
-        {"refId": "A", "queryType": "traceql", "query": "{ resource.service.name = \"nestling\" && span:name = \"nestling.job\" }", "tableType": "traces", "limit": 20}
+        {"refId": "A", "queryType": "search", "service": "nestling", "operation": "nestling.job", "limit": 50, "tags": ""}
       ],
       "fieldConfig": {"defaults": {}, "overrides": []},
-      "options": {}
+      "options": {"showHeader": true}
     }
   ]
 }

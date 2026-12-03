@@ -54,13 +54,10 @@ def _message_time(value, start: int, end: int, fallback: int) -> int:
     return min(end, max(start, value * NS))
 
 
-TRACE_DASHBOARD = "nestling-trace"
-
-
-def grafana_trace_url(base_url: str, trace_id: str) -> str:
-    """Open one Tempo trace in the dedicated Grafana trace dashboard."""
+def grafana_trace_url(base_url: str, dashboard: str, trace_id: str) -> str:
+    """Open one trace in a Grafana dashboard backed by the Jaeger datasource."""
     query = urlencode({"var-trace_id": trace_id, "from": "now-14d", "to": "now"})
-    return f"{base_url.rstrip('/')}/d/{TRACE_DASHBOARD}?{query}&kiosk"
+    return f"{base_url.rstrip('/')}/d/{dashboard}?{query}&kiosk"
 
 
 def job_payload(job_id: str, start: int, end: int, state: str, report=None, *, model: str = "") -> dict:

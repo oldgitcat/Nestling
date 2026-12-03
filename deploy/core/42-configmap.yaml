@@ -54,10 +54,11 @@ data:
   NESTLING_LOKI_URL: "http://loki.telemetry.svc.cluster.local:3100"
 
   # Browser-facing links for per-job logs and traces. The app only renders the
-  # URLs; the browser reaches Grafana through the port-forward documented in
-  # OPERATIONS.
+  # URLs; the browser reaches Grafana and Jaeger through the port-forwards
+  # documented in OPERATIONS.
   NESTLING_GRAFANA_URL: "http://127.0.0.1:3000"
   NESTLING_GRAFANA_LOGS_DASHBOARD: "nestling-logs"
+  NESTLING_GRAFANA_TRACE_DASHBOARD: "nestling-trace"
 
   # Limits
   NESTLING_JOB_CONCURRENCY: "2"

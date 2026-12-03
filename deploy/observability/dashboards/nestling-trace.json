@@ -6,13 +6,13 @@
   "links": [],
   "panels": [
     {
-      "datasource": { "type": "tempo", "uid": "tempo" },
+      "datasource": { "type": "jaeger", "uid": "jaeger" },
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "gridPos": { "h": 24, "w": 24, "x": 0, "y": 0 },
       "id": 1,
       "options": {},
       "targets": [
-        { "refId": "A", "queryType": "traceId", "query": "$trace_id", "limit": 20 }
+        { "refId": "A", "query": "$trace_id" }
       ],
       "title": "Trace",
       "type": "traces"
@@ -38,5 +38,5 @@
   "timezone": "browser",
   "title": "Nestling Trace",
   "uid": "nestling-trace",
-  "version": 1
+  "version": 2
 }

@@ -6,10 +6,10 @@
 
 ```text
 deploy/
-  core/          Namespace, PostgreSQL, RustFS, ConfigMap, RBAC, App
-  substrate/     WorkerPool, ActorTemplate, Egress-Policy-Vorlage (kubectl ate)
+  core/          Namespace, RustFS, ConfigMap, RBAC, App
+  substrate/     WorkerPool, ActorTemplate, Egress-Policy-Vorlage, Postgres-Zugang (kubectl ate)
   agentgateway/  Gateway, Modell und Tracing (Kustomize)
-  observability/ Grafana LGTM, Dashboards, Scrape-Config, Substrate-Overrides
+  observability/ Grafana LGTM, Jaeger, Dashboards, Scrape-Config, Substrate-Overrides
   examples/      Secret-Vorlage ohne echte Werte
 ```
 
@@ -18,7 +18,8 @@ Substrate-API:
 
 | Ressource | Werkzeug |
 |---|---|
-| Namespace, Postgres, RustFS, ConfigMap, RBAC, App | `kubectl apply -k deploy/core` |
+| Namespace, RustFS, ConfigMap, RBAC, App | `kubectl apply -k deploy/core` |
+| PostgreSQL-Zugang (Nestling-DB auf Substrate-Postgres) | `kubectl apply --server-side ... -f deploy/substrate/40-postgres-nestling.yaml` |
 | WorkerPool (Standard) | `kubectl apply -f deploy/substrate/10-worker-pool.yaml` |
 | WorkerPool (REA) | `kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml` |
 | ActorTemplate (Standard) | `kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml` |
@@ -26,6 +27,7 @@ Substrate-API:
 | Egress-Policy | wird pro Job von der App erzeugt; `30-egress-policy.yaml` ist die Vorlage |
 | agentgateway | `kubectl apply -k deploy/agentgateway` |
 | Observability (Grafana LGTM) | `kubectl apply -k deploy/observability` |
+| Jaeger-Speicher | `kubectl apply --server-side ... -k deploy/observability/jaeger` |
 | Substrate-Collector-Override | `kubectl apply --server-side ... -k deploy/observability/substrate/collector` |
 
 ## Reihenfolge
@@ -45,9 +47,21 @@ Substrate-API:
      --from-literal=S3_SECRET_KEY="$(openssl rand -hex 16)"
    ```
 
-3. Daten und App:
+3. Datenbank und App:
+
+   Nestling nutzt Substrates PostgreSQL in `ate-system`. Der Zugang wird
+   einmalig eingerichtet (Details in
+   [`../docs/OPERATIONS.md`](../docs/OPERATIONS.md#postgresql)):
 
    ```sh
+   kubectl apply --server-side --field-manager=nestling-postgres --force-conflicts \
+     -f deploy/substrate/40-postgres-nestling.yaml
+   PW=$(kubectl -n nestling get secret nestling-secrets \
+     -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+   kubectl -n ate-system exec -i postgres-0 -c postgres -- \
+     psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" \
+     < deploy/substrate/postgres-nestling.sql
+
    kubectl apply -k deploy/core
    kubectl -n nestling rollout status deploy/nestling-app
    ```
@@ -83,6 +97,8 @@ Substrate-API:
 
    ```sh
    kubectl apply -k deploy/observability
+   kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
+     -k deploy/observability/jaeger
    kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
      -k deploy/observability/substrate/collector
    kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
@@ -90,8 +106,9 @@ Substrate-API:
    ```
 
    `deploy/observability` startet **einen** Pod `otel-lgtm` mit Grafana,
-   Loki, Tempo, Prometheus und einem OpenTelemetry Collector. Die alten
-   Einzel-Deployments und das separate Loki-Kustomize gibt es nicht mehr.
+   Loki, Prometheus und einem OpenTelemetry Collector. Tempo ist abgeschaltet;
+   Traces liegen ausschließlich in Jaeger (`otel-system`), das Grafana als
+   Datenquelle nutzt.
 
 Die ausführliche Betriebsanleitung steht in
 [`../docs/OPERATIONS.md`](../docs/OPERATIONS.md).

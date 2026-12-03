@@ -215,11 +215,13 @@ def create_app(services: Services | None = None) -> FastAPI:
         return f"{base}/d/{config.grafana_logs_dashboard}?{query}"
 
     def job_trace_url(job_id) -> str | None:
-        """Grafana Tempo trace URL; the trace id is deterministic for a job."""
+        """Grafana trace dashboard URL; the trace id is deterministic for a job."""
         if not config.grafana_url or not os.environ.get("NESTLING_OTLP_TRACES_URL"):
             return None
         trace_id, _ = telemetry.trace_ids(str(job_id))
-        return telemetry.grafana_trace_url(config.grafana_url, trace_id)
+        return telemetry.grafana_trace_url(
+            config.grafana_url, config.grafana_trace_dashboard, trace_id
+        )
 
     def job_or_404(job_id: str) -> dict:
         try:

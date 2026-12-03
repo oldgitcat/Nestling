@@ -1,0 +1,59 @@
+apiVersion: 1
+
+# Replaces the datasources file shipped in the otel-lgtm image. Traces come
+# from Jaeger (pinned to 2.20.0 for the v1 query API this plugin uses).
+deleteDatasources:
+  # Grafana keeps provisioned datasources in its database. Remove the Tempo
+  # entry the image created before this file replaced its config.
+  - name: Tempo
+    orgId: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://127.0.0.1:9090
+    editable: true
+    jsonData:
+      timeInterval: 60s
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: jaeger
+          urlDisplayLabel: "Trace: $${__value.raw}"
+
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://127.0.0.1:3100
+    editable: true
+    jsonData:
+      derivedFields:
+        - name: "trace_id"
+          matcherType: "label"
+          matcherRegex: "trace_id"
+          url: "$${__value.raw}"
+          datasourceUid: "jaeger"
+          urlDisplayLabel: "Trace: $${__value.raw}"
+
+  - name: Jaeger
+    type: jaeger
+    uid: jaeger
+    url: http://jaeger.otel-system.svc.cluster.local:16686
+    editable: true
+    jsonData:
+      nodeGraph:
+        enabled: true
+      tracesToLogsV2:
+        datasourceUid: "loki"
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: true
+        filterBySpanID: false
+        tags:
+          - key: "service.name"
+            value: "service_name"
+
+  - name: Pyroscope
+    type: grafana-pyroscope-datasource
+    uid: pyroscope
+    url: http://127.0.0.1:4040

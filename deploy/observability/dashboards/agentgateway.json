@@ -1252,48 +1252,17 @@
       "type": "row"
     },
     {
-      "type": "row",
-      "title": "Traces (Tempo)",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 97
-      },
-      "panels": []
-    },
-    {
-      "id": 90,
+      "id": 91,
       "type": "table",
       "title": "LLM traces",
-      "description": "Tempo search results for agentgateway. Open a Trace ID to see its spans. The list is empty if no LLM requests were traced in the selected time range.",
-      "datasource": {
-        "type": "tempo",
-        "uid": "tempo"
-      },
-      "gridPos": {
-        "h": 12,
-        "w": 24,
-        "x": 0,
-        "y": 98
-      },
+      "description": "agentgateway traces from Jaeger. Click a Trace ID to open it in Grafana.",
+      "datasource": {"type": "jaeger", "uid": "jaeger"},
+      "gridPos": {"x": 0, "y": 97, "w": 24, "h": 12},
       "targets": [
-        {
-          "refId": "A",
-          "queryType": "traceql",
-          "query": "{ resource.service.name = \"agentgateway\" }",
-          "limit": 20,
-          "tableType": "traces"
-        }
+        {"refId": "A", "queryType": "search", "service": "agentgateway", "limit": 50, "tags": ""}
       ],
-      "options": {},
-      "fieldConfig": {
-        "defaults": {
-          "custom": {}
-        },
-        "overrides": []
-      }
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "options": {"showHeader": true}
     }
   ],
   "refresh": "15s",

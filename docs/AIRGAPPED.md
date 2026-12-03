@@ -111,10 +111,9 @@ eigenen Build/Spiegel verwenden.
 
 | Zweck | Image |
 |---|---|
-| App | `localhost:5001/nestling-app@sha256:d3c63ce…` |
+| App | `localhost:5001/nestling-app@sha256:8bddc93f…` |
 | Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
 | Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
-| Postgres | `postgres:17-alpine` |
 | RustFS | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
 
@@ -157,10 +156,10 @@ Release-Set, nicht für Nestling.
 | Zweck | Image |
 |---|---|
 | Substrate-Postgres | `postgres:18-alpine@sha256:9a8afca5…` |
-| Nestling-Postgres | `postgres:17-alpine` |
 | RustFS (Substrate + Nestling) | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6…` |
-| Jaeger | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
+| Jaeger (Substrate) | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
+| Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
 | Prometheus (falls nicht deaktiviert) | `prom/prometheus:v3.15.1@sha256:fa330227…` |
 | RustFS-Bucket-Init | `amazon/aws-cli:2.38.5@sha256:c8156a0e…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
@@ -269,11 +268,11 @@ mirror() {
   skopeo copy --all "docker://$src" "oci-archive:$BUNDLE/images/$dst.tar"
 }
 
-mirror docker.io/library/postgres:17-alpine postgres-17-alpine
 mirror docker.io/library/postgres:18-alpine postgres-18-alpine
 mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
+mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
 mirror docker.io/prom/prometheus:v3.15.1 prometheus-v3.15.1
 mirror docker.io/amazon/aws-cli:2.38.5 aws-cli-2.38.5
 mirror docker.io/grafana/otel-lgtm:0.41.2 otel-lgtm-0.41.2
@@ -453,11 +452,11 @@ copy() {
 }
 
 # Drittanbieter
-copy postgres-17-alpine library/postgres:17-alpine
 copy postgres-18-alpine library/postgres:18-alpine
 copy rustfs-1.0.3 library/rustfs:1.0.3
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
+copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
 copy prometheus-v3.15.1 prom/prometheus:v3.15.1
 copy aws-cli-2.38.5 amazon/aws-cli:2.38.5
 copy otel-lgtm-0.41.2 grafana/otel-lgtm:0.41.2
@@ -563,8 +562,6 @@ sed -i "s#localhost:5001/ateworker-microvm:latest#$REGISTRY/substrate/ateworker-
   deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
-sed -i "s#postgres:17-alpine#$REGISTRY/library/postgres:17-alpine#" \
-  deploy/core/40-postgres.yaml
 sed -i "s#rustfs/rustfs:1.0.3@sha256:[0-9a-f]*#$REGISTRY/library/rustfs:1.0.3@sha256:<RUSTFS_DIGEST>#" \
   deploy/core/41-rustfs.yaml
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
@@ -587,6 +584,8 @@ sed -i "s#otel/opentelemetry-collector-contrib:0.163.2@#$REGISTRY/otel/opentelem
   $(grep -Rl 'otel/opentelemetry-collector-contrib:0.163.2@' manifests)
 sed -i "s#jaegertracing/jaeger:2.22.0@#$REGISTRY/jaegertracing/jaeger:2.22.0@#g" \
   $(grep -Rl 'jaegertracing/jaeger:2.22.0@' manifests)
+sed -i "s#jaegertracing/jaeger:2.20.0@#$REGISTRY/jaegertracing/jaeger:2.20.0@#g" \
+  $(grep -Rl 'jaegertracing/jaeger:2.20.0@' "$NESTLING/deploy")
 sed -i "s#prom/prometheus:v3.15.1@#$REGISTRY/prom/prometheus:v3.15.1@#g" \
   $(grep -Rl 'prom/prometheus:v3.15.1@' manifests)
 sed -i "s#amazon/aws-cli:2.38.5@#$REGISTRY/amazon/aws-cli:2.38.5@#g" \
@@ -917,7 +916,7 @@ Prüfen:
 2. `/api/jobs/<id>` liefert `final_answer`.
 3. `kubectl -n agentgateway-system logs deploy/agentgateway-proxy` zeigt
    `jwt.sub=actor/nestling/nestling-job-<id>`.
-4. Der Trace in Tempo/Grafana enthält `nestling.actor.sub`.
+4. Der Trace in Jaeger enthält `nestling.actor.sub`.
 5. Ein Aufruf ohne Actor-JWT gegen agentgateway liefert `401`.
 
 ## 11. Updates und Rollback
@@ -941,7 +940,7 @@ Prüfen:
 - [ ] App-Image gebaut
 - [ ] Runner-Image gebaut
 - [ ] App-/Runner-Images als Tar oder in der Registry
-- [ ] Postgres 17/18, RustFS, OTel, Jaeger, Prometheus, AWS-CLI, LGTM gespiegelt
+- [ ] Postgres 18, RustFS, OTel, Jaeger, Prometheus, AWS-CLI, LGTM gespiegelt
 - [ ] Agentgateway-Controller/-Proxy gespiegelt
 - [ ] Agentgateway-Charts heruntergeladen
 - [ ] Gateway-API-CRDs (`gateway-api.yaml`) im Bundle
@@ -964,5 +963,5 @@ Prüfen:
 | `Job ... field is immutable` | Retry mit geänderten Images: `kubectl -n ate-system delete job rustfs-bucket-init` |
 | `gcloud`/GCS-Fehler bei Substrate | generischer Cluster ohne GCS; kind-Pfad verwenden oder Assets vorab bereitstellen |
 | `Job hängt/failed` nach Rollback | altes Runner-Template ohne Actor-Header unter `Strict` |
-| Grafana zeigt keine Traces | Collector/Tempo nicht bereit oder Sampling/Retention |
+| Jaeger zeigt keine Traces | Collector/Jaeger nicht bereit oder Sampling/Retention |
 | App startet nicht | Pflicht-Env fehlt: `NESTLING_MODEL_BASE_URL`, `NESTLING_MODEL_ID`, `NESTLING_RUNNER_TEMPLATE`, `NESTLING_RUNNER_IMAGE` |

@@ -2,7 +2,7 @@
 #
 # agentgateway emits HTTP and LLM spans in the OpenTelemetry GenAI semantic
 # conventions and exports them over OTLP to Substrate's shared collector, which
-# fans them out to Jaeger and the Grafana LGTM stack (Tempo).
+# sends them to Jaeger.
 #
 # Inbound requests must carry a Substrate actor JWT. The job's egress policy
 # replaces the placeholder header with a signed token for the actor; the token
@@ -25,7 +25,7 @@ spec:
   frontend:
     tracing:
       # Route through the shared OpenTelemetry Collector so the same trace is
-      # available in Jaeger and Tempo. TLS is disabled for the cluster-local hop.
+      # stored in Jaeger. TLS is disabled for the cluster-local hop.
       url: http://opentelemetry-collector.otel-system.svc.cluster.local:4317
       protocol: GRPC
       # Every request that starts at the gateway is traced.

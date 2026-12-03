@@ -31,7 +31,7 @@ spec:
       serviceAccountName: nestling-app
       containers:
         - name: app
-          image: localhost:5001/nestling-app@sha256:aa0b737a21492afb768a2af2e5378e0b573565433be2b12cd6290f3a8c385b56
+          image: localhost:5001/nestling-app@sha256:8bddc93f6d0728b83d6751d49ec13ce13a594868faa98fd0c642576d192e0954
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
@@ -42,10 +42,13 @@ spec:
                 secretKeyRef:
                   name: nestling-secrets
                   key: POSTGRES_PASSWORD
+            # libpq cannot hash the Ed25519-signed server certificate for SCRAM
+            # channel binding, so the connection disables it. SCRAM itself and
+            # TLS stay on.
             - name: NESTLING_POSTGRES_URL
-              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres:5432/nestling"
+              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres.ate-system.svc.cluster.local:5432/nestling?sslmode=require&channel_binding=disable"
             - name: NESTLING_DBOS_SYSTEM_DATABASE_URL
-              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres:5432/nestling"
+              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres.ate-system.svc.cluster.local:5432/nestling?sslmode=require&channel_binding=disable"
             - name: NESTLING_S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

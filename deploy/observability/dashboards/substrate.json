@@ -161,21 +161,15 @@
     {
       "id": 5,
       "type": "table",
-      "title": "Substrate traces",
-      "description": "Traces for Substrate API, controller, router, egress, node agent, and workers. Not scoped by the dashboard's metrics-only namespace filter.",
-      "datasource": {"type": "tempo", "uid": "tempo"},
+      "title": "Substrate API traces",
+      "description": "ateapi traces from Jaeger. Click a Trace ID to open it in Grafana.",
+      "datasource": {"type": "jaeger", "uid": "jaeger"},
       "gridPos": {"x": 0, "y": 20, "w": 24, "h": 11},
       "targets": [
-        {
-          "refId": "A",
-          "queryType": "traceql",
-          "query": "{ resource.service.name =~ \"ateapi|atecontroller|atelet|ateworker-.*|atenet-.*\" }",
-          "limit": 20,
-          "tableType": "traces"
-        }
+        {"refId": "A", "queryType": "search", "service": "ateapi", "limit": 50, "tags": ""}
       ],
       "fieldConfig": {"defaults": {}, "overrides": []},
-      "options": {}
+      "options": {"showHeader": true}
     }
   ]
 }

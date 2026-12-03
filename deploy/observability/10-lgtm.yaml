@@ -1,12 +1,16 @@
 # One Grafana LGTM container for the whole development stack:
-# Grafana, Loki, Tempo, Prometheus and an OpenTelemetry Collector.
+# Grafana, Loki, Prometheus and an OpenTelemetry Collector.
 #
-# This replaces the four hand-maintained Deployments (Prometheus, Tempo,
-# Grafana, Loki). The upstream image is the source of truth for the component
+# This replaces the three hand-maintained Deployments (Prometheus, Grafana,
+# Loki). The upstream image is the source of truth for the component
 # configuration; this repository only supplies the scrape jobs, alert rules,
 # dashboards and the pod-discovery RBAC.
 #
-# Telemetry lives on the `lgtm-data` PVC so logs, metrics and traces survive a
+# Tempo is disabled: traces are stored and queried in Jaeger (otel-system).
+# The image's run-all.sh is replaced by lgtm/run-all.sh, and the datasource and
+# collector configs are replaced so nothing points at Tempo.
+#
+# Telemetry lives on the `lgtm-data` PVC so logs and metrics survive a
 # pod restart. The PVC uses the cluster's default StorageClass (local-path in
 # kind), so it is node-local and has no backup. Job data itself remains in
 # PostgreSQL and RustFS.
@@ -146,9 +150,9 @@ spec:
       containers:
         - name: otel-lgtm
           image: grafana/otel-lgtm:0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+          # Skip the image's run-all.sh, which always starts Tempo.
+          command: ["/bin/bash", "/otel-lgtm/nestling/run-all.sh"]
           env:
-            - name: LGTM_READY_FILE
-              value: /data/ready
             # Trace and log links from the job page open without a login.
             # Editing and settings still require admin/admin.
             - name: GF_AUTH_ANONYMOUS_ENABLED
@@ -181,19 +185,11 @@ spec:
                 --compactor.compaction-interval=10m
                 --compactor.retention-delete-delay=2h
                 --compactor.working-directory=/data/loki/compactor
-            # Keep Tempo's live-store and block-builder on the PVC too.
-            - name: TEMPO_EXTRA_ARGS
-              value: >-
-                --live-store.wal.path=/data/tempo/live-store/traces
-                --live-store.shutdown_marker_dir=/data/tempo/live-store
-                --block-builder.wal.path=/data/tempo/block-builder/traces
           ports:
             - name: grafana
               containerPort: 3000
             - name: loki-http
               containerPort: 3100
-            - name: tempo-http
-              containerPort: 3200
             - name: otlp-grpc
               containerPort: 4317
             - name: otlp-http
@@ -243,6 +239,20 @@ spec:
             - name: dashboard-provider
               mountPath: /otel-lgtm/grafana/conf/provisioning/dashboards/grafana-dashboards.yaml
               subPath: nestling.yaml
+            # Replace the image's runner and Tempo-bound configs.
+            - name: lgtm-runtime
+              mountPath: /otel-lgtm/nestling/run-all.sh
+              subPath: run-all.sh
+            - name: lgtm-runtime
+              mountPath: /otel-lgtm/grafana/conf/provisioning/datasources/grafana-datasources.yaml
+              subPath: grafana-datasources.yaml
+            - name: lgtm-runtime
+              mountPath: /otel-lgtm/otelcol-config.yaml
+              subPath: otelcol-config.yaml
+            # The image bundles a Tempo datasource plugin. Mask it so Grafana
+            # does not load the plugin either.
+            - name: tempo-plugin-mask
+              mountPath: /otel-lgtm/grafana/data/plugins-bundled/tempo
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -262,9 +272,14 @@ spec:
         - name: dashboard-provider
           configMap:
             name: grafana-dashboard-provider
+        - name: lgtm-runtime
+          configMap:
+            name: lgtm-runtime
+        - name: tempo-plugin-mask
+          emptyDir: {}
 ---
 # Stable service names keep the app config, docs and port-forwards working:
-# the app pushes live logs to `loki:3100`, and Grafana/Prometheus/Tempo are
+# the app pushes live logs to `loki:3100`, and Grafana/Prometheus are
 # addressed by their old names.
 apiVersion: v1
 kind: Service
@@ -282,9 +297,6 @@ spec:
     - name: loki-http
       port: 3100
       targetPort: loki-http
-    - name: tempo-http
-      port: 3200
-      targetPort: tempo-http
     - name: otlp-grpc
       port: 4317
       targetPort: otlp-grpc
@@ -322,26 +334,6 @@ spec:
     - name: http
       port: 3100
       targetPort: loki-http
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: tempo
-  namespace: telemetry
-spec:
-  type: ClusterIP
-  selector:
-    app: otel-lgtm
-  ports:
-    - name: http
-      port: 3200
-      targetPort: tempo-http
-    - name: otlp-grpc
-      port: 4317
-      targetPort: otlp-grpc
-    - name: otlp-http
-      port: 4318
-      targetPort: otlp-http
 ---
 apiVersion: v1
 kind: Service

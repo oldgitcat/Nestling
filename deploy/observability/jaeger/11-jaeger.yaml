@@ -1,0 +1,112 @@
+# Jaeger is Nestling's only trace store and trace UI. Substrate installs the
+# Jaeger Deployment in otel-system; this partial manifest adds persistent Badger
+# storage and 14-day retention, and must be applied with server-side apply:
+#
+#   kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
+#     -k deploy/observability/jaeger
+#
+# The Deployment is merged into Substrate's object by name. The container and
+# volume entries are keyed by name, so the other fields stay owned by the
+# Substrate install.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nestling-jaeger-config
+  namespace: otel-system
+data:
+  jaeger.yaml: |
+    service:
+      extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [jaeger_storage_exporter]
+
+    extensions:
+      healthcheckv2:
+        use_v2: true
+        http:
+
+      jaeger_query:
+        storage:
+          traces: nestling_store
+
+      jaeger_storage:
+        backends:
+          nestling_store:
+            badger:
+              directories:
+                keys: /data/jaeger/keys
+                values: /data/jaeger/values
+              ephemeral: false
+              # 14 days, the retention Tempo used before.
+              ttl:
+                spans: 336h
+
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      batch:
+
+    exporters:
+      jaeger_storage_exporter:
+        trace_storage: nestling_store
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jaeger-data
+  namespace: otel-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: otel-system
+spec:
+  strategy:
+    # Substrate's Deployment keeps its default type. Zero surge means the old
+    # pod releases the ReadWriteOnce volume before the new one starts.
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    spec:
+      # Jaeger runs as uid 10001 with gid 0. Group ownership of a fresh volume
+      # is what lets it write /data.
+      securityContext:
+        fsGroup: 0
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: jaeger
+          # Grafana's Jaeger data source still queries the v1 HTTP API. Jaeger
+          # 2.21 removed it, so stay on the last release that serves it until
+          # grafana/grafana-jaeger-datasource#87 is fixed and shipped.
+          image: jaegertracing/jaeger:2.20.0@sha256:46a886260e04002d8f45e213fc39063fa11a50446048fdaa64786fc0840cb9f8
+          args:
+            - --config=/conf/jaeger.yaml
+          volumeMounts:
+            - name: nestling-jaeger-config
+              mountPath: /conf
+            - name: jaeger-data
+              mountPath: /data
+      volumes:
+        - name: nestling-jaeger-config
+          configMap:
+            name: nestling-jaeger-config
+        - name: jaeger-data
+          persistentVolumeClaim:
+            claimName: jaeger-data
