@@ -853,11 +853,12 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   gemerged und veröffentlicht ist, kann der Image-Pin in
   `deploy/observability/jaeger/11-jaeger.yaml` entfallen.
   Jaeger speichert auf dem PVC `jaeger-data` (14 Tage Retention).
-- **RustFS-Zugang**: Der Bootstrap-Job in `deploy/substrate/bootstrap` legt
-  Bucket und Benutzer `nestling-app` an und hängt die Bucket-Policy an. Er
-  liest die Admin-Credentials aus `rustfs-admin` und den App-Schlüssel aus
-  `nestling-secrets`. Die App darf im Bucket `nestling` lesen, schreiben und
-  löschen, aber weder Buckets anlegen noch `ate-snapshots` lesen.
+- **RustFS-Zugang**: Bucket, Benutzer `nestling-app` und Bucket-Policy
+  werden einmalig mit der RustFS-CLI eingerichtet (Befehle in
+  [DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge)). Die Policy liegt in
+  `deploy/substrate/nestling-artifacts-policy.json`. Die App darf im Bucket
+  `nestling` lesen, schreiben und löschen, aber weder Buckets anlegen noch
+  `ate-snapshots` lesen.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki und
   Prometheus auf dem PVC `lgtm-data` (10 GiB, `local-path`).

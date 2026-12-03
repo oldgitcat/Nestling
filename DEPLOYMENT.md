@@ -57,11 +57,11 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    kubectl apply -f deploy/core/00-namespace.yaml
    ```
 
-2. **Secrets und RustFS-Bootstrap**:
+2. **Secrets und RustFS-Zugang**:
 
-   Auf einer frischen Installation **beide** Secrets anlegen. Die S3-Werte
-   gehören zu Nestlings eigenem RustFS-Benutzer; `rustfs-admin` sind die
-   Admin-Zugangsdaten des RustFS-Servers (kind-Default: `rustfsadmin`).
+   Auf einer frischen Installation das App-Secret mit DB-Passwort und einem
+   zufälligen S3-Schlüssel anlegen. Auf einem bestehenden Cluster unverändert
+   lassen:
 
    ```sh
    S3_SECRET_KEY=$(openssl rand -hex 32)
@@ -70,32 +70,44 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
      --from-literal=S3_ACCESS_KEY=nestling-app \
      --from-literal=S3_SECRET_KEY="$S3_SECRET_KEY"
    unset S3_SECRET_KEY
-   kubectl -n nestling create secret generic rustfs-admin \
-     --from-literal=ACCESS_KEY=rustfsadmin \
-     --from-literal=SECRET_KEY=rustfsadmin
    ```
 
-   Auf einem bestehenden Cluster nur `rustfs-admin` ergänzen und
-   `nestling-secrets` unverändert lassen.
+   Nestling braucht einen eigenen, nur auf den Bucket `nestling` beschränkten
+   RustFS-Benutzer. In diesem Substrate-Install ist RustFS-IAM kein
+   Kubernetes-Objekt, deshalb wird es einmalig mit der
+   [RustFS-CLI `rc`](https://github.com/rustfs/cli/releases) eingerichtet
+   (getestet mit v0.1.38). Die Admin-Zugangsdaten sind die des RustFS-Servers
+   (kind-Default: `rustfsadmin`/`rustfsadmin`).
 
-   Danach die NetworkPolicy und den deklarativen Bootstrap-Job anwenden. Der
-   Job legt Bucket, Policy und Benutzer an, setzt das Benutzerpasswort auf den
-   Wert aus `nestling-secrets` und hängt die Policy an:
+   In einem zweiten Terminal den Port weiterleiten:
+
+   ```sh
+   kubectl -n ate-system port-forward svc/rustfs 19090:9000
+   ```
+
+   Dann im Repo-Root:
 
    ```sh
    kubectl apply -f deploy/substrate/41-rustfs-nestling.yaml
-   kubectl apply -k deploy/substrate/bootstrap
-   kubectl -n nestling wait --for=condition=complete job/nestling-rustfs-bootstrap --timeout=300s
-   kubectl -n nestling logs job/nestling-rustfs-bootstrap
+   S3_ACCESS_KEY=$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.S3_ACCESS_KEY}' | base64 -d)
+   S3_SECRET_KEY=$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.S3_SECRET_KEY}' | base64 -d)
+   rc alias set nestling-bootstrap http://127.0.0.1:19090   # Admin-Zugangsdaten am Prompt
+   rc bucket create --ignore-existing nestling-bootstrap/nestling
+   rc admin policy ls nestling-bootstrap | grep -qw nestling-artifacts || \
+     rc admin policy create nestling-bootstrap nestling-artifacts deploy/substrate/nestling-artifacts-policy.json
+   if rc admin user info nestling-bootstrap "$S3_ACCESS_KEY" >/dev/null 2>&1; then
+     rc admin user passwd nestling-bootstrap "$S3_ACCESS_KEY" --password-from-env S3_SECRET_KEY
+   else
+     rc admin user add nestling-bootstrap "$S3_ACCESS_KEY" "$S3_SECRET_KEY"
+   fi
+   rc admin policy attach nestling-bootstrap nestling-artifacts --user "$S3_ACCESS_KEY"
+   rc alias remove nestling-bootstrap
+   unset S3_ACCESS_KEY S3_SECRET_KEY
    ```
 
-   Die Policy liegt in
-   `deploy/substrate/bootstrap/nestling-artifacts-policy.json` und wird als
-   ConfigMap gemountet. Der Job löscht sich fünf Minuten nach Erfolg selbst.
-   Nach einem RustFS-Wipe einfach erneut anwenden; falls er noch existiert,
-   vorher `kubectl -n nestling delete job nestling-rustfs-bootstrap` ausführen.
-   Die App prüft beim Start nur noch, ob der Bucket existiert; sie legt weder
-   Buckets an noch darf sie `ate-snapshots` lesen.
+   Danach den Port-Forward beenden. Die App prüft beim Start nur, ob der
+   Bucket existiert; sie legt weder Buckets an noch darf sie `ate-snapshots`
+   lesen. Bei einem RustFS-Wipe dieselben Befehle erneut ausführen.
 
 3. Datenbank und Netzwerkzugang:
 

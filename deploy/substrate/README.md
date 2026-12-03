@@ -31,6 +31,6 @@ kubectl ate get actor-template -a nestling
 - PostgreSQL und RustFS laufen in `ate-system`. `40-postgres-nestling.yaml`
   und `41-rustfs-nestling.yaml` öffnen der App den Zugang; die Datenbankrolle
   legt `postgres-nestling.sql` an.
-- `bootstrap/` legt den Nestling-Bucket, den Benutzer `nestling-app` und
-  dessen Bucket-Policy als Job an. Vorher `nestling-secrets` und
-  `rustfs-admin` anlegen; Details in [DEPLOYMENT.md](../../DEPLOYMENT.md#reihenfolge).
+- Bucket, Benutzer `nestling-app` und Bucket-Policy werden einmalig mit
+  der RustFS-CLI eingerichtet; die Befehle stehen in
+  [DEPLOYMENT.md](../../DEPLOYMENT.md#reihenfolge).

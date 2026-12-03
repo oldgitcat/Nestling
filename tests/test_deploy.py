@@ -147,27 +147,9 @@ def test_app_uses_substrate_rustfs():
     assert "rustfs.ate-system.svc" in config["NESTLING_S3_ENDPOINT"]
 
 
-def test_rustfs_bootstrap_is_declarative():
-    job = _load(ROOT / "deploy/substrate/bootstrap/job.yaml")
-    container = job["spec"]["template"]["spec"]["containers"][0]
-    assert "@sha256:" in container["image"]
-
-    script = "\n".join(container["args"])
-    for command in (
-        "rc bucket create",
-        "rc admin policy create",
-        "rc admin user passwd",
-        "rc admin user add",
-        "rc admin policy attach",
-    ):
-        assert command in script
-
-    env = {item["name"]: item for item in container["env"]}
-    assert env["RUSTFS_ADMIN_ACCESS_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "rustfs-admin"
-    assert env["NESTLING_S3_ACCESS_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "nestling-secrets"
-
+def test_rustfs_policy_is_bucket_scoped():
     policy = json.loads(
-        (ROOT / "deploy/substrate/bootstrap/nestling-artifacts-policy.json").read_text(encoding="utf-8")
+        (ROOT / "deploy/substrate/nestling-artifacts-policy.json").read_text(encoding="utf-8")
     )
     resources = [
         resource
@@ -178,16 +160,6 @@ def test_rustfs_bootstrap_is_declarative():
     ]
     assert resources
     assert all("arn:aws:s3:::nestling" in resource for resource in resources)
-
-
-def test_netpol_allows_rustfs_bootstrap():
-    documents = _load_all(ROOT / "deploy/substrate/41-rustfs-nestling.yaml")
-    netpol = documents[0]
-    labels = [
-        source.get("podSelector", {}).get("matchLabels", {})
-        for source in netpol["spec"]["ingress"][0]["from"]
-    ]
-    assert {"app": "nestling-rustfs-bootstrap"} in labels
 
 
 def test_jaeger_stores_traces_on_a_volume():

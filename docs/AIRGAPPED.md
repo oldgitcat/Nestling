@@ -161,7 +161,6 @@ Release-Set, nicht für Nestling.
 | Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
 | Prometheus (falls nicht deaktiviert) | `prom/prometheus:v3.15.1@sha256:fa330227…` |
 | RustFS-Bucket-Init | `amazon/aws-cli:2.38.5@sha256:c8156a0e…` |
-| RustFS-CLI (Bootstrap-Job) | `rustfs/rc:v0.1.38@sha256:3c080aff…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
 | kind-Node (nur wenn kind neu erstellt wird) | `kindest/node:<version>` |
 
@@ -274,7 +273,6 @@ mirror() {
 
 mirror docker.io/library/postgres:18-alpine postgres-18-alpine
 mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
-mirror docker.io/rustfs/rc:v0.1.38 rustfs-rc-v0.1.38
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
 mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
@@ -417,8 +415,10 @@ Zusätzlich kopieren:
 
 - `deploy/` (oder das Quellarchiv reicht)
 - `DEPLOYMENT.md`, `docs/AIRGAPPED.md`
-- Das Image `rustfs/rc:v0.1.38` für den deklarativen Bootstrap-Job (siehe
-  `deploy/substrate/bootstrap/`).
+- Die [RustFS-CLI `rc`](https://github.com/rustfs/cli/releases) für den
+  Admin-Arbeitsplatz (v0.1.38, passende Architektur). Das Release-Archiv mit
+  der veröffentlichten SHA-256-Summe prüfen und das entpackte `rc` nach
+  `$BUNDLE/bin/` kopieren.
 - deine angepasste `AgentgatewayModel`-Datei für den internen Modellendpunkt
 
 ### 3.7 Prüfsummen
@@ -461,7 +461,6 @@ copy() {
 # Drittanbieter
 copy postgres-18-alpine library/postgres:18-alpine
 copy rustfs-1.0.3 library/rustfs:1.0.3
-copy rustfs-rc-v0.1.38 rustfs/rc:v0.1.38
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
 copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
@@ -586,8 +585,6 @@ sed -i "s#postgres:18-alpine@#$REGISTRY/library/postgres:18-alpine@#g" \
   $(grep -Rl 'postgres:18-alpine@' manifests)
 sed -i "s#rustfs/rustfs:1.0.3@#$REGISTRY/library/rustfs:1.0.3@#g" \
   $(grep -Rl 'rustfs/rustfs:1.0.3@' manifests)
-sed -i "s#rustfs/rc:v0.1.38@#$REGISTRY/rustfs/rc:v0.1.38@#g" \
-  "$NESTLING/deploy/substrate/bootstrap/job.yaml"
 sed -i "s#otel/opentelemetry-collector-contrib:0.163.2@#$REGISTRY/otel/opentelemetry-collector-contrib:0.163.2@#g" \
   $(grep -Rl 'otel/opentelemetry-collector-contrib:0.163.2@' manifests)
 sed -i "s#jaegertracing/jaeger:2.22.0@#$REGISTRY/jaegertracing/jaeger:2.22.0@#g" \
@@ -605,7 +602,7 @@ sed -i "s#cr.agentgateway.dev/agentgateway:v1.7.0@#$REGISTRY/agentgateway/agentg
 Prüfen:
 
 ```sh
-grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: rustfs/rc\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
+grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
   "$NESTLING/deploy" "$SUBSTRATE/manifests"
 ```
 
@@ -869,9 +866,9 @@ kubectl apply -f "$NESTLING/deploy/core/00-namespace.yaml"
 ```
 
 Vom Verzeichnis `$NESTLING` aus die Schritte für **Secrets und
-RustFS-Bootstrap** sowie den **PostgreSQL-Zugang** in
-[DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge) ausführen. Der Bootstrap-Job
-übernimmt Bucket, Benutzer und Policy; die App braucht keinen Admin-Zugang.
+RustFS-Zugang** sowie den **PostgreSQL-Zugang** in
+[DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge) ausführen. Bucket, Benutzer und
+Policy legt `rc` einmalig an; die App braucht keinen Admin-Zugang.
 
 ### 9.2 WorkerPool und ActorTemplate
 
