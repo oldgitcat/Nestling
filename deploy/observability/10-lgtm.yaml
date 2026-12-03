@@ -273,26 +273,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: otel-lgtm
-  namespace: telemetry
-spec:
-  type: ClusterIP
-  selector:
-    app: otel-lgtm
-  ports:
-    - name: grafana
-      port: 3000
-      targetPort: grafana
-    - name: loki-http
-      port: 3100
-      targetPort: loki-http
-    - name: prometheus
-      port: 9090
-      targetPort: prometheus
----
-apiVersion: v1
-kind: Service
-metadata:
   name: grafana
   namespace: telemetry
 spec:

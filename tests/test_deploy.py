@@ -75,8 +75,8 @@ def test_observability_is_one_digest_pinned_lgtm_pod():
     assert pvc["spec"]["resources"]["requests"]["storage"] == "10Gi"
 
     services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
-    assert {"otel-lgtm", "grafana", "loki", "prometheus"} <= services
-    assert "tempo" not in services
+    assert {"grafana", "loki", "prometheus"} <= services
+    assert {"tempo", "otel-lgtm"}.isdisjoint(services)
 
 
 def test_lgtm_does_not_start_tempo():
