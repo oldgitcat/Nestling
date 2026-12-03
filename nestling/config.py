@@ -75,7 +75,7 @@ class Config:
     # Browser-facing Grafana links for per-job logs and traces (the trace
     # dashboard reads the trace from Jaeger). Empty hides the corresponding
     # buttons.
-    grafana_url: str = "http://127.0.0.1:3000"
+    grafana_url: str = "http://127.0.0.1:8081"
     grafana_logs_dashboard: str = "nestling-logs"
     grafana_trace_dashboard: str = "nestling-trace"
 
@@ -189,7 +189,7 @@ def load_config() -> Config:
         job_concurrency=_env_int("NESTLING_JOB_CONCURRENCY", 2),
         runner_profiles=profiles,
         default_runner_profile=default_profile,
-        grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:3000"),
+        grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:8081"),
         grafana_logs_dashboard=_env("NESTLING_GRAFANA_LOGS_DASHBOARD", "nestling-logs"),
         grafana_trace_dashboard=_env("NESTLING_GRAFANA_TRACE_DASHBOARD", "nestling-trace"),
     )

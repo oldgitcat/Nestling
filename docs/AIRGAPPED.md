@@ -915,6 +915,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 # GUI (Caddy, Basic Auth admin/admin):
 kubectl -n nestling port-forward svc/nestling-web 8081:8080 &
 curl -fsS -u admin:admin http://127.0.0.1:8081/health
+curl -fsS -u admin:admin http://127.0.0.1:8083/-/ready
 ```
 
 Dann einen echten Job anlegen:

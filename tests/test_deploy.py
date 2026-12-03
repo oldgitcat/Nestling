@@ -154,7 +154,7 @@ def test_gui_is_behind_caddy_basic_auth():
 
     assert "basic_auth" in caddyfile
     assert "admin $2a$" in caddyfile
-    assert "reverse_proxy nestling-app:8080" in caddyfile
+    assert "import guarded_proxy nestling-app:8080" in caddyfile
     assert "header_up Host {hostport}" in caddyfile
 
     deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
@@ -162,8 +162,37 @@ def test_gui_is_behind_caddy_basic_auth():
     assert "@sha256:" in container["image"]
     assert "NET_BIND_SERVICE" in container["securityContext"]["capabilities"]["add"]
 
-    services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
+    services = {
+        doc["metadata"]["name"]: doc
+        for doc in documents
+        if doc.get("kind") == "Service"
+    }
     assert "nestling-web" in services
+    ports = {port["name"]: port["port"] for port in services["nestling-web"]["spec"]["ports"]}
+    expected = {"grafana": 8081, "jaeger": 8082, "prometheus": 8083, "rustfs": 8084}
+    assert all(ports.get(name) == port for name, port in expected.items())
+
+    for upstream in (
+        "grafana.telemetry.svc.cluster.local:80",
+        "jaeger.otel-system.svc.cluster.local:16686",
+        "prometheus.telemetry.svc.cluster.local:9090",
+        "rustfs.ate-system.svc.cluster.local:9001",
+    ):
+        assert upstream in caddyfile
+
+
+def test_netpol_allows_rustfs_console_for_caddy():
+    documents = _load_all(ROOT / "deploy/substrate/41-rustfs-nestling.yaml")
+    netpol = documents[0]
+    rules = netpol["spec"]["ingress"]
+    caddy = [
+        rule
+        for rule in rules
+        if {"app": "nestling-web"}
+        in [source.get("podSelector", {}).get("matchLabels", {}) for source in rule["from"]]
+    ]
+    assert caddy
+    assert any(port["port"] == 9001 for rule in caddy for port in rule["ports"])
 
 
 def test_rustfs_policy_is_bucket_scoped():

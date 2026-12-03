@@ -38,10 +38,12 @@ Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
 Caddy mit HTTP Basic Auth (`admin`/`admin`). Zugriff ausschließlich über
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web 8080:8080
+kubectl -n nestling port-forward svc/nestling-web \
+  8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 ```
 
-und dann <http://127.0.0.1:8080>. Beide Services sind `ClusterIP`; es gibt
+und dann <http://127.0.0.1:8080> (Grafana 8081, Jaeger 8082, Prometheus 8083,
+RustFS-Konsole 8084 unter `/rustfs/console/`), Login jeweils `admin`/`admin`. Beide Services sind `ClusterIP`; es gibt
 keinen Ingress und keine Mandantentrennung. Der direkte App-Service
 `nestling-app` hat keine eigene Anmeldung und ist nur für interne Aufrufe
 (Readiness, API-Skripte) gedacht.
@@ -416,7 +418,7 @@ kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
   Port-Forwards aus der README funktionieren unverändert. Traces liegen
   ausschließlich in Jaeger (`otel-system`).
 
-Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
+Nach der Installation im [Prometheus-UI](http://127.0.0.1:8083/targets) prüfen,
 ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
 `otel-collector-self`) `UP` sind. Dann den vom kind-Setup mitgelieferten
 Prometheus in `otel-system` entfernen:
@@ -431,13 +433,13 @@ Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Für die
 lokale Prometheus-Oberfläche:
 
 ```sh
-kubectl -n telemetry port-forward svc/prometheus 9090:9090
+kubectl -n nestling port-forward svc/nestling-web 8083:8083
 ```
 
-Grafana: <http://127.0.0.1:3000> (`admin` / `admin`)
+Grafana: <http://127.0.0.1:8081> (`admin` / `admin`)
 
 ```sh
-kubectl -n telemetry port-forward svc/grafana 3000:80
+kubectl -n nestling port-forward svc/nestling-web 8081:8081
 ```
 
 - **Dashboard → Agentgateway**: Requests, Latenz, Tokens,
@@ -454,9 +456,9 @@ kubectl -n telemetry port-forward svc/grafana 3000:80
 - **Explore → Jaeger**: Service wählen, Operation/Tags filtern, Trace öffnen.
   Der Service-Graph der Datenquelle nutzt die Dependencies-API; Spans verlinken
   per Trace-ID in Loki. Die Jaeger-UI bleibt unter
-  <http://127.0.0.1:16686> erreichbar:
+  <http://127.0.0.1:8082> erreichbar:
   ```sh
-  kubectl -n otel-system port-forward svc/jaeger 16686:16686
+  kubectl -n nestling port-forward svc/nestling-web 8082:8082
   ```
 - Der LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`). Logs und
   Metriken überleben Pod-Neustarts. Retention: Loki 7 Tage
@@ -653,7 +655,8 @@ von einer alten Queue-Zeile überschrieben wird.
 ## Beispieljob
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web 8080:8080
+kubectl -n nestling port-forward svc/nestling-web \
+  8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 ```
 
 UI: <http://127.0.0.1:8080> (Login `admin`/`admin`) — Auftrag eintippen,

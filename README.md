@@ -107,12 +107,20 @@ Ressourcen, agentgateway und Observability – steht in
 Port-Forwards:
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web 8080:8080
-kubectl -n telemetry port-forward svc/grafana 3000:80
-kubectl -n otel-system port-forward svc/jaeger 16686:16686
-kubectl -n telemetry port-forward svc/prometheus 9090:9090
+kubectl -n nestling port-forward svc/nestling-web \
+  8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 kubectl -n telemetry port-forward svc/loki 3100:3100
 ```
+
+Alle GUIs laufen über Caddy mit Basic Auth `admin`/`admin`:
+
+| GUI | URL |
+|---|---|
+| Nestling | <http://127.0.0.1:8080> |
+| Grafana | <http://127.0.0.1:8081> |
+| Jaeger | <http://127.0.0.1:8082> |
+| Prometheus | <http://127.0.0.1:8083> |
+| RustFS-Konsole | <http://127.0.0.1:8084/rustfs/console/> |
 
 Dann <http://127.0.0.1:8080> öffnen (Login `admin`/`admin`) und einen Job anlegen. Das Modell muss
 Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
@@ -193,11 +201,10 @@ in die ConfigMap.
 
 | Dienst | URL | Hinweis |
 |---|---|---|
-| Grafana | <http://127.0.0.1:3000> | `admin` / `admin` |
-| Prometheus | <http://127.0.0.1:9090> | im Grafana-LGTM-Pod |
-| Loki | <http://127.0.0.1:3100> | Logs, 7-Tage-Retention (PVC) |
-| Jaeger | <http://127.0.0.1:16686> | Trace-Backend und eigene Trace-UI, 14-Tage-Retention (PVC) |
-| agentgateway UI | <http://127.0.0.1:15000/ui/> | Gateway-Zustand |
+| Grafana | <http://127.0.0.1:8081> | über Caddy, `admin` / `admin` |
+| Prometheus | <http://127.0.0.1:8083> | über Caddy, `admin` / `admin` |
+| Loki | <http://127.0.0.1:3100> | Logs-API (keine GUI), 7-Tage-Retention (PVC) |
+| Jaeger | <http://127.0.0.1:8082> | Trace-Backend und UI über Caddy, 14-Tage-Retention (PVC) |
 
 Grafana-Dashboards:
 

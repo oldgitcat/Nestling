@@ -1,5 +1,6 @@
-# Caddy in front of the Nestling GUI. The app itself stays ClusterIP-only;
-# browsers reach it through this proxy with HTTP Basic Auth.
+# Caddy in front of the Nestling and observability GUIs. The upstream services
+# stay ClusterIP-only; browsers reach them through this proxy with HTTP Basic
+# Auth. Each GUI keeps its own local port and root path.
 #
 # The password is the bcrypt hash of "admin" for the user "admin". This is a
 # development credential. Generate a new hash with:
@@ -19,6 +20,20 @@ data:
       admin off
     }
 
+    # Shared Basic Auth and proxy header handling for the observability GUIs.
+    # The Nestling site below has its own health exception.
+    (guarded_proxy) {
+      basic_auth {
+        admin $2a$14$kacBtciWNGJZzWeiPPWQiegQkp1NFh.FBPpsNHjnnNZmxmc/jZ/ha
+      }
+      reverse_proxy {args[0]} {
+        header_up Host {hostport}
+        # Do not leak the proxy's Basic credentials to the upstream GUI.
+        header_up -Authorization
+        flush_interval -1
+      }
+    }
+
     :8080 {
       @health path /health
       handle @health {
@@ -26,17 +41,26 @@ data:
       }
 
       handle {
-        basic_auth {
-          admin $2a$14$kacBtciWNGJZzWeiPPWQiegQkp1NFh.FBPpsNHjnnNZmxmc/jZ/ha
-        }
-        reverse_proxy nestling-app:8080 {
-          # Keep the browser-facing host so the app's Origin/Sec-Fetch-Site
-          # checks see the same host the browser used.
-          header_up Host {hostport}
-          # SSE job transcripts must stream without proxy buffering.
-          flush_interval -1
-        }
+        import guarded_proxy nestling-app:8080
       }
+    }
+
+    # Grafana, Jaeger, Prometheus and the RustFS console. Each keeps its own
+    # root path; the browser reaches them on separate local ports.
+    :8081 {
+      import guarded_proxy grafana.telemetry.svc.cluster.local:80
+    }
+
+    :8082 {
+      import guarded_proxy jaeger.otel-system.svc.cluster.local:16686
+    }
+
+    :8083 {
+      import guarded_proxy prometheus.telemetry.svc.cluster.local:9090
+    }
+
+    :8084 {
+      import guarded_proxy rustfs.ate-system.svc.cluster.local:9001
     }
 ---
 apiVersion: apps/v1
@@ -67,6 +91,14 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 8081
+              name: grafana
+            - containerPort: 8082
+              name: jaeger
+            - containerPort: 8083
+              name: prometheus
+            - containerPort: 8084
+              name: rustfs
           readinessProbe:
             httpGet:
               path: /health
@@ -130,3 +162,15 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+    - name: grafana
+      port: 8081
+      targetPort: grafana
+    - name: jaeger
+      port: 8082
+      targetPort: jaeger
+    - name: prometheus
+      port: 8083
+      targetPort: prometheus
+    - name: rustfs
+      port: 8084
+      targetPort: rustfs

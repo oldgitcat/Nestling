@@ -195,11 +195,14 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    Die GUI läuft über Caddy:
 
    ```sh
-   kubectl -n nestling port-forward svc/nestling-web 8080:8080
+   kubectl -n nestling port-forward svc/nestling-web \
+     8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
    ```
 
-   <http://127.0.0.1:8080> öffnen, Login `admin`/`admin`. Das ist ein
-   Dev-Zugang. Neuen Hash erzeugen und in `deploy/core/47-caddy.yaml`
+   GUIs: Nestling <http://127.0.0.1:8080>, Grafana 8081, Jaeger 8082,
+   Prometheus 8083, RustFS-Konsole 8084 (`/rustfs/console/`). Login überall
+   `admin`/`admin` (Dev-Zugang); die RustFS-Konsole meldet sich zusätzlich mit
+   ihren eigenen RustFS-Zugangsdaten an. Neuen Hash erzeugen und in `deploy/core/47-caddy.yaml`
    eintragen:
 
    ```sh

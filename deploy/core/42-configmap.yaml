@@ -56,7 +56,7 @@ data:
   # Browser-facing links for per-job logs and traces. The app only renders the
   # URLs; the browser reaches Grafana and Jaeger through the port-forwards
   # documented in OPERATIONS.
-  NESTLING_GRAFANA_URL: "http://127.0.0.1:3000"
+  NESTLING_GRAFANA_URL: "http://127.0.0.1:8081"
   NESTLING_GRAFANA_LOGS_DASHBOARD: "nestling-logs"
   NESTLING_GRAFANA_TRACE_DASHBOARD: "nestling-trace"
 
