@@ -1,0 +1,30 @@
+# Let the Nestling app use Substrate's RustFS instead of running a second
+# server in the nestling namespace. Substrate's own NetworkPolicy admits only
+# its API server, atelet and the bucket-init job; NetworkPolicy objects are
+# additive, so this opens only the app path.
+#
+# Applied with the other Substrate-side checks:
+#
+#   kubectl apply -f deploy/substrate/41-rustfs-nestling.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-rustfs
+  namespace: ate-system
+spec:
+  podSelector:
+    matchLabels:
+      app: rustfs
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: nestling-app
+      ports:
+        - protocol: TCP
+          port: 9000

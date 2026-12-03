@@ -5,12 +5,11 @@ kind: Kustomization
 # Kustomization: copy examples/secret.example.yaml, fill in real values, and
 # apply it before rolling out the app.
 #
-# Nestling shares Substrate's PostgreSQL in ate-system; the role and database
-# are created with deploy/substrate/postgres-nestling.sql. See deploy/README.md.
+# Nestling shares Substrate's PostgreSQL and RustFS in ate-system; the
+# database role is created with deploy/substrate/postgres-nestling.sql. See
+# deploy/README.md.
 resources:
   - 00-namespace.yaml
-  - 41-rustfs.yaml
   - 42-configmap.yaml
   - 45-rbac.yaml
   - 44-app.yaml
-  - 46-network-policy.yaml

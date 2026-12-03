@@ -4,7 +4,7 @@ TAG ?= dev
 KUBECTL_ATE ?= bin/kubectl-ate
 REA_BASE_IMAGE ?= localhost/gaensestall-rea-job:latest
 
-.PHONY: help test lint app-image runner-image runner-rea-image images
+.PHONY: help test lint app-image runner-image runner-rea-image images disable-prometheus
 
 help:
 	@printf '%s\n' \
@@ -13,7 +13,8 @@ help:
 		'  make app-image     App-Image bauen/pushen und Digest ausgeben' \
 		'  make runner-image  Runner-Image bauen/pushen und Digest ausgeben' \
 		'  make runner-rea-image  Optionales REA-Runner-Image bauen/pushen' \
-		'  make images        App- und Standard-Runner bauen/pushen'
+		'  make images        App- und Standard-Runner bauen/pushen' \
+		'  make disable-prometheus  Substrates Prometheus in otel-system entfernen'
 
 test:
 	@docker rm -f nestling-test-pg >/dev/null 2>&1 || true
@@ -31,6 +32,11 @@ test:
 lint:
 	$(PYTHON) -m ruff check --select I,F nestling runner tests
 	git diff --check
+
+disable-prometheus:
+	kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
+		-f deploy/observability/substrate/disable-prometheus.yaml
+	kubectl -n otel-system delete deploy/prometheus svc/prometheus --ignore-not-found
 
 app-image:
 	@test -x $(KUBECTL_ATE) || { \

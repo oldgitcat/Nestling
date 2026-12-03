@@ -114,7 +114,6 @@ eigenen Build/Spiegel verwenden.
 | App | `localhost:5001/nestling-app@sha256:930cff04…` |
 | Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
 | Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
-| RustFS | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
 
 ### Agentgateway
@@ -156,7 +155,7 @@ Release-Set, nicht für Nestling.
 | Zweck | Image |
 |---|---|
 | Substrate-Postgres | `postgres:18-alpine@sha256:9a8afca5…` |
-| RustFS (Substrate + Nestling) | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
+| RustFS (Substrate + Nestling-Bucket) | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6…` |
 | Jaeger (Substrate) | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
 | Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
@@ -562,8 +561,6 @@ sed -i "s#ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:[0-9a-f]*#$
   deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
-sed -i "s#rustfs/rustfs:1.0.3@sha256:[0-9a-f]*#$REGISTRY/library/rustfs:1.0.3@sha256:<RUSTFS_DIGEST>#" \
-  deploy/core/41-rustfs.yaml
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
   deploy/observability/10-lgtm.yaml
 ```
@@ -886,14 +883,13 @@ kubectl -n nestling rollout status deploy/nestling-app
 kubectl apply -k "$NESTLING/deploy/observability"
 kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
   -k "$NESTLING/deploy/observability/substrate/collector"
-kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
-  -f "$NESTLING/deploy/observability/substrate/disable-prometheus.yaml"
+make -C "$NESTLING" disable-prometheus
 ```
 
 ### 9.4 Image-Pull-Secrets
 
 Falls die interne Registry Auth verlangt, ergänze `imagePullSecrets` in den
-Deployments für App, Postgres, RustFS und LGTM. Für `WorkerPool`/`atelet`
+Deployments für App und LGTM (Postgres und RustFS liegen in `ate-system`). Für `WorkerPool`/`atelet`
 müssen die Nodes bzw. containerd die Images ziehen können.
 
 ## 10. Smoke-Test

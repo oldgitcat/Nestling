@@ -45,7 +45,7 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 flowchart TB
     B[Browser] --> A[FastAPI + DBOS]
     A --> PG[(PostgreSQL)]
-    A --> S3[(RustFS)]
+    A --> S3[(RustFS ate-system)]
     A --> SUB[Substrate-Adapter]
     SUB --> VM[MicroVM pro Job]
     VM --> R[Runner]
@@ -81,7 +81,7 @@ POST /api/jobs
 | Backend und UI | FastAPI, Jinja2, serverseitig gerendert |
 | Workflow | DBOS Transact 3.6 |
 | Metadaten | PostgreSQL 18 in `ate-system` (eigene Datenbank, gemeinsam mit Substrate) |
-| Dateien | RustFS (S3-kompatibel) |
+| Dateien | RustFS in `ate-system` (S3-kompatibel) |
 | Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
 | Agent | goose 1.60.2 |
 | Modellzugriff | agentgateway v1.7.0; Provider/Modell konfigurierbar (Beispiel: OpenRouter) |
@@ -302,7 +302,7 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   Prometheus 15 Tage. Jaeger speichert Traces auf dem PVC `jaeger-data`
   (5 GiB) mit 14 Tagen Retention. Es gibt kein Backup; bei Verlust des
   kind-Nodes ist die Telemetrie weg. Die Jobdaten liegen unabhängig davon in
-  PostgreSQL (`ate-system`) und RustFS.
+  PostgreSQL und RustFS (beide in `ate-system`).
 - goose ist mit ca. 204 MB im Standard-Runner-Image enthalten; der erste Pull
   ist entsprechend groß.
 - Das optionale REA-Image ist mehrere GiB groß und braucht einen eigenen

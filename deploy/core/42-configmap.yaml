@@ -6,8 +6,8 @@ metadata:
   name: nestling-config
   namespace: nestling
 data:
-  # Storage
-  NESTLING_S3_ENDPOINT: "http://rustfs:9000"
+  # Storage (Substrate's RustFS in ate-system; one server for both stacks)
+  NESTLING_S3_ENDPOINT: "http://rustfs.ate-system.svc.cluster.local:9000"
   NESTLING_S3_BUCKET: "nestling"
   NESTLING_S3_REGION: "us-east-1"
 

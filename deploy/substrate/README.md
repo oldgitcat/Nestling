@@ -28,3 +28,6 @@ kubectl ate get actor-template -a nestling
   Policy mit dem Modell-Host als einzigem Ziel und Actor-JWT-Injection.
 - Ein neuer Runner-Digest braucht einen **neuen Template-Namen**. Ein
   vorhandenes Template nicht mit einem anderen Image überschreiben.
+- PostgreSQL und RustFS laufen in `ate-system`. `40-postgres-nestling.yaml`
+  und `41-rustfs-nestling.yaml` öffnen der App den Zugang; die Datenbankrolle
+  legt `postgres-nestling.sql` an.

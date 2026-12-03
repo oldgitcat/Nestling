@@ -142,6 +142,11 @@ def test_collector_sends_logs_directly_to_loki():
     assert "loki.telemetry.svc.cluster.local" in config["exporters"]["otlphttp/loki"]["endpoint"]
 
 
+def test_app_uses_substrate_rustfs():
+    config = _load(ROOT / "deploy/core/42-configmap.yaml")["data"]
+    assert "rustfs.ate-system.svc" in config["NESTLING_S3_ENDPOINT"]
+
+
 def test_jaeger_stores_traces_on_a_volume():
     documents = _load_all(ROOT / "deploy/observability/jaeger/11-jaeger.yaml")
     config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")

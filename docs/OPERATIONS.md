@@ -99,8 +99,10 @@ Nach einem Reinstall oder Teardown wieder anwenden:
   GOLDEN TAGs abwarten.
 
 Ein kompletter Teardown (`ate-setup --kind delete all`) löscht `ate-system`
-inklusive PostgreSQL-PVC. Die Namespaces `nestling` (RustFS, Secrets) und
-`telemetry` bleiben bestehen. Die Nestling-DB vorher mit `pg_dump` sichern.
+inklusive PostgreSQL-PVC und RustFS. Der Namespace `nestling` (Secrets)
+und `telemetry` bleiben bestehen. Vorher die Nestling-DB mit `pg_dump` und
+den Bucket `nestling` aus RustFS sichern, weil die Job-Dateien jetzt dort
+liegen.
 
 ## Voraussetzungen
 
@@ -234,8 +236,8 @@ nie committet:
 ```sh
 kubectl -n nestling create secret generic nestling-secrets \
   --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=S3_ACCESS_KEY=nestling \
-  --from-literal=S3_SECRET_KEY="$(openssl rand -hex 16)"
+  --from-literal=S3_ACCESS_KEY=rustfsadmin \
+  --from-literal=S3_SECRET_KEY=rustfsadmin
 ```
 
 Der Modellschlüssel liegt **nicht** hier, sondern in
@@ -263,7 +265,8 @@ kubectl -n ate-system exec -i postgres-0 -c postgres -- \
   < deploy/substrate/postgres-nestling.sql
 ```
 
-`40-postgres-nestling.yaml` enthält die vollständige `pg_hba.conf`, weil ein
+`41-rustfs-nestling.yaml` öffnet zusätzlich Port 9000 von Substrates RustFS
+für den App-Pod. `40-postgres-nestling.yaml` enthält die vollständige `pg_hba.conf`, weil ein
 ConfigMap-Key nicht ergänzt werden kann. Nach einem Substrate-Upgrade mit dem
 Upstream-Manifest vergleichen. Die Verbindungs-URL setzt
 `channel_binding=disable`, weil libpq den Hash des Ed25519-signierten
@@ -438,14 +441,15 @@ kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
 Nach der Installation im [Prometheus-UI](http://127.0.0.1:9090/targets) prüfen,
 ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
 `otel-collector-self`) `UP` sind. Dann den vom kind-Setup mitgelieferten
-Prometheus in `otel-system` deklarativ auf null Replikas setzen:
+Prometheus in `otel-system` entfernen:
 
 ```sh
-kubectl apply --server-side --field-manager=nestling-observability --force-conflicts \
-  -f deploy/observability/substrate/disable-prometheus.yaml
+make disable-prometheus
 ```
 
-Das ändert nur die Replikazahl. Collector und Jaeger laufen weiter. Der alte
+Der Target skaliert das Deployment auf null und löscht anschließend Deployment
+und Service. `ate-setup` legt beides bei einem Reinstall wieder an; danach den
+Target erneut ausführen. Collector und Jaeger laufen weiter. Der alte
 Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Nach einem
 erneuten Substrate-Setup die Replikazahl prüfen und den Override bei Bedarf
 erneut anwenden. Für die lokale Prometheus-Oberfläche:
@@ -775,7 +779,7 @@ und in den App-Logs steht kein `sk-or-v1`.
 
 ## Persistenz und Neustart
 
-PostgreSQL (in `ate-system`) und RustFS nutzen PVCs. Ein App-Neustart
+PostgreSQL und RustFS (beide in `ate-system`) nutzen PVCs. Ein App-Neustart
 (`rollout restart`) erhält Jobs, Antworten und Artefakte; geprüft mit einem
 abgeschlossenen Job
 (Download nach Neustart = HTTP 200).
@@ -804,11 +808,11 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Streaming:** Uploads werden nicht mehr komplett im App-Speicher gehalten;
   sie gehen als Stream nach RustFS. Outputs werden über einen begrenzten
   Spooled-Temporary-Stream veröffentlicht.
-- **Netzwerk:** `deploy/core/46-network-policy.yaml` erlaubt RustFS nur
-  Ingress vom App-Pod. PostgreSQL läuft in `ate-system`;
-  `deploy/substrate/40-postgres-nestling.yaml` öffnet den Zugriff aus
-  `nestling` auf Port 5432. Weitere Egress-Pfade bleiben bewusst offen,
-  weil der Adapter Substrate und die Kubernetes-API erreicht.
+- **Netzwerk:** PostgreSQL und RustFS laufen in `ate-system`.
+  `deploy/substrate/40-postgres-nestling.yaml` öffnet Port 5432,
+  `deploy/substrate/41-rustfs-nestling.yaml` Port 9000 für den App-Pod.
+  Weitere Egress-Pfade bleiben bewusst offen, weil der Adapter Substrate und
+  die Kubernetes-API erreicht.
 - **Shutdown:** Beim App-Stopp werden Reaper und DBOS kurz drainiert, dann
   Verbindungspool und Loki geschlossen. Nicht abgeschlossene Workflows werden
   beim nächsten Start durch DBOS wieder aufgenommen.
@@ -889,6 +893,10 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   gemerged und veröffentlicht ist, kann der Image-Pin in
   `deploy/observability/jaeger/11-jaeger.yaml` entfallen.
   Jaeger speichert auf dem PVC `jaeger-data` (14 Tage Retention).
+- **RustFS-Zugang**: Der kind-Install nutzt die Upstream-Defaults
+  `rustfsadmin`/`rustfsadmin`; der Dienst ist nur aus `nestling` (App) und den
+  Substrate-Pods erreichbar. Für andere Umgebungen eigene Credentials setzen
+  und `nestling-secrets` sowie die RustFS-Deployments anpassen.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki und
   Prometheus auf dem PVC `lgtm-data` (10 GiB, `local-path`).
