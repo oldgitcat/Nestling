@@ -188,9 +188,29 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 
    ```sh
    kubectl apply -k deploy/core
-   kubectl -n nestling rollout status deployment/nestling-app
+   kubectl -n nestling rollout status deployment/nestling-app deployment/nestling-web
    kubectl get --raw '/api/v1/namespaces/nestling/services/http:nestling-app:8080/proxy/readyz'
    ```
+
+   Die GUI läuft über Caddy:
+
+   ```sh
+   kubectl -n nestling port-forward svc/nestling-web 8080:8080
+   ```
+
+   <http://127.0.0.1:8080> öffnen, Login `admin`/`admin`. Das ist ein
+   Dev-Zugang. Neuen Hash erzeugen und in `deploy/core/47-caddy.yaml`
+   eintragen:
+
+   ```sh
+   docker run --rm caddy:2.10.2-alpine caddy hash-password --plaintext 'new-password'
+   kubectl apply -k deploy/core
+   kubectl -n nestling rollout restart deployment/nestling-web
+   ```
+
+   Caddy hat die Admin-API deaktiviert und liest die Caddyfile beim Start;
+   nach einer Änderung den Pod neu starten. Der direkte App-Service
+   `nestling-app` bleibt ohne Login und ist nur für interne Aufrufe gedacht.
 
 Die ausführliche Betriebsanleitung steht in
 [docs/OPERATIONS.md](docs/OPERATIONS.md).

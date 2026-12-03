@@ -1,0 +1,132 @@
+# Caddy in front of the Nestling GUI. The app itself stays ClusterIP-only;
+# browsers reach it through this proxy with HTTP Basic Auth.
+#
+# The password is the bcrypt hash of "admin" for the user "admin". This is a
+# development credential. Generate a new hash with:
+#
+#   docker run --rm caddy:2.10.2-alpine \
+#     caddy hash-password --plaintext 'new-password'
+#
+# and replace the hash below, then restart the deployment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nestling-web-config
+  namespace: nestling
+data:
+  Caddyfile: |
+    {
+      admin off
+    }
+
+    :8080 {
+      @health path /health
+      handle @health {
+        respond 200
+      }
+
+      handle {
+        basic_auth {
+          admin $2a$14$kacBtciWNGJZzWeiPPWQiegQkp1NFh.FBPpsNHjnnNZmxmc/jZ/ha
+        }
+        reverse_proxy nestling-app:8080 {
+          # Keep the browser-facing host so the app's Origin/Sec-Fetch-Site
+          # checks see the same host the browser used.
+          header_up Host {hostport}
+          # SSE job transcripts must stream without proxy buffering.
+          flush_interval -1
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nestling-web
+  namespace: nestling
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nestling-web
+  template:
+    metadata:
+      labels:
+        app: nestling-web
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: caddy
+          image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            # The upstream Caddy binary carries a file capability for port 80;
+            # execve fails under no_new_privs even though the container drops
+            # all capabilities and listens on 8080.
+            allowPrivilegeEscalation: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              # The upstream image marks the binary with this file capability;
+              # execve fails without it in the bounding set, even on port 8080.
+              add: ["NET_BIND_SERVICE"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/caddy/Caddyfile
+              subPath: Caddyfile
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: config-dir
+              mountPath: /config
+      volumes:
+        - name: config
+          configMap:
+            name: nestling-web-config
+        - name: data
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: config-dir
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nestling-web
+  namespace: nestling
+spec:
+  type: ClusterIP
+  selector:
+    app: nestling-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

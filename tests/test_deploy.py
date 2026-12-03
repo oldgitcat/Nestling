@@ -147,6 +147,25 @@ def test_app_uses_substrate_rustfs():
     assert "rustfs.ate-system.svc" in config["NESTLING_S3_ENDPOINT"]
 
 
+def test_gui_is_behind_caddy_basic_auth():
+    documents = _load_all(ROOT / "deploy/core/47-caddy.yaml")
+    config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
+    caddyfile = config["data"]["Caddyfile"]
+
+    assert "basic_auth" in caddyfile
+    assert "admin $2a$" in caddyfile
+    assert "reverse_proxy nestling-app:8080" in caddyfile
+    assert "header_up Host {hostport}" in caddyfile
+
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert "@sha256:" in container["image"]
+    assert "NET_BIND_SERVICE" in container["securityContext"]["capabilities"]["add"]
+
+    services = {doc["metadata"]["name"] for doc in documents if doc.get("kind") == "Service"}
+    assert "nestling-web" in services
+
+
 def test_rustfs_policy_is_bucket_scoped():
     policy = json.loads(
         (ROOT / "deploy/substrate/nestling-artifacts-policy.json").read_text(encoding="utf-8")

@@ -162,6 +162,7 @@ Release-Set, nicht für Nestling.
 | Prometheus (falls nicht deaktiviert) | `prom/prometheus:v3.15.1@sha256:fa330227…` |
 | RustFS-Bucket-Init | `amazon/aws-cli:2.38.5@sha256:c8156a0e…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
+| Caddy (GUI-Proxy) | `caddy:2.10.2-alpine@sha256:4c6e91c6…` |
 | kind-Node (nur wenn kind neu erstellt wird) | `kindest/node:<version>` |
 
 Diese Images werden in den Substrate-Manifesten teilweise mit **literalen
@@ -279,6 +280,7 @@ mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
 mirror docker.io/prom/prometheus:v3.15.1 prometheus-v3.15.1
 mirror docker.io/amazon/aws-cli:2.38.5 aws-cli-2.38.5
 mirror docker.io/grafana/otel-lgtm:0.41.2 otel-lgtm-0.41.2
+mirror docker.io/library/caddy:2.10.2-alpine caddy-2.10.2-alpine
 mirror cr.agentgateway.dev/controller:v1.7.0 agentgateway-controller-v1.7.0
 mirror cr.agentgateway.dev/agentgateway:v1.7.0 agentgateway-proxy-v1.7.0
 
@@ -467,6 +469,7 @@ copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
 copy prometheus-v3.15.1 prom/prometheus:v3.15.1
 copy aws-cli-2.38.5 amazon/aws-cli:2.38.5
 copy otel-lgtm-0.41.2 grafana/otel-lgtm:0.41.2
+copy caddy-2.10.2-alpine library/caddy:2.10.2-alpine
 
 # agentgateway
 copy agentgateway-controller-v1.7.0 agentgateway/controller:v1.7.0
@@ -571,6 +574,8 @@ sed -i "s#ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:[0-9a-f]*#$
 # Nestling-Drittanbieter
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
   deploy/observability/10-lgtm.yaml
+sed -i "s#caddy:2.10.2-alpine@sha256:[0-9a-f]*#$REGISTRY/library/caddy:2.10.2-alpine@sha256:<CADDY_DIGEST>#" \
+  deploy/core/47-caddy.yaml
 ```
 
 ### 6.2 Agent Substrate
@@ -602,7 +607,7 @@ sed -i "s#cr.agentgateway.dev/agentgateway:v1.7.0@#$REGISTRY/agentgateway/agentg
 Prüfen:
 
 ```sh
-grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
+grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|image: caddy:\|cr.agentgateway.dev' \
   "$NESTLING/deploy" "$SUBSTRATE/manifests"
 ```
 
@@ -907,6 +912,9 @@ müssen die Nodes bzw. containerd die Images ziehen können.
 ```sh
 kubectl -n nestling port-forward svc/nestling-app 8080:8080 &
 curl -fsS http://127.0.0.1:8080/readyz
+# GUI (Caddy, Basic Auth admin/admin):
+kubectl -n nestling port-forward svc/nestling-web 8081:8080 &
+curl -fsS -u admin:admin http://127.0.0.1:8081/health
 ```
 
 Dann einen echten Job anlegen:

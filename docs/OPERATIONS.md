@@ -34,15 +34,17 @@ Extension (Shell, Dateien lesen/schreiben) nutzt.
 
 ## Betriebsgrenze
 
-Nestling ist ein **internes Einzelbenutzersystem ohne Anmeldung**. Es darf nicht
-öffentlich erreichbar sein. Zugriff ausschließlich über
+Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
+Caddy mit HTTP Basic Auth (`admin`/`admin`). Zugriff ausschließlich über
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-app 8080:8080
+kubectl -n nestling port-forward svc/nestling-web 8080:8080
 ```
 
-und dann <http://127.0.0.1:8080>. Der Service ist `ClusterIP`; es gibt keinen
-Ingress, keine Anmeldung und keine Mandantentrennung.
+und dann <http://127.0.0.1:8080>. Beide Services sind `ClusterIP`; es gibt
+keinen Ingress und keine Mandantentrennung. Der direkte App-Service
+`nestling-app` hat keine eigene Anmeldung und ist nur für interne Aufrufe
+(Readiness, API-Skripte) gedacht.
 
 ## Getestete Versionen
 
@@ -651,10 +653,11 @@ von einer alten Queue-Zeile überschrieben wird.
 ## Beispieljob
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-app 8080:8080
+kubectl -n nestling port-forward svc/nestling-web 8080:8080
 ```
 
-UI: <http://127.0.0.1:8080> — Auftrag eintippen, optional Dateien anhängen.
+UI: <http://127.0.0.1:8080> (Login `admin`/`admin`) — Auftrag eintippen,
+optional Dateien anhängen.
 Das **Goose-Transkript** steht live auf der Job-Detailseite; mehrere Jobs
 haben jeweils ihren eigenen Stream. Der **Grafana-Logs**-Button öffnet das
 Archiv `Nestling Logs` mit `var-job_id=<job-id>` und 30-s-Refresh. Der
@@ -667,16 +670,16 @@ Login funktionieren; Änderungen brauchen weiterhin `admin`/`admin`.
 API:
 
 ```sh
-curl -X POST http://127.0.0.1:8080/api/jobs \
+curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
   -F 'instruction=Lies die Textdatei, fasse sie zusammen und speichere summary.txt.' \
   -F 'files=@text.txt;type=text/plain'
 # Optional ein anderes Sandbox-Profil:
-curl -X POST http://127.0.0.1:8080/api/jobs \
+curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
   -F 'instruction=Analysiere die Binärdatei.' \
   -F 'sandbox=rea' \
   -F 'files=@sample.bin;type=application/octet-stream'
-curl http://127.0.0.1:8080/api/jobs/<id>
-curl -OJ http://127.0.0.1:8080/api/jobs/<id>/artifacts/<artifact-id>
+curl -u admin:admin http://127.0.0.1:8080/api/jobs/<id>
+curl -u admin:admin -OJ http://127.0.0.1:8080/api/jobs/<id>/artifacts/<artifact-id>
 ```
 
 Ergebnis im Testlauf: Status `succeeded`, finale Antwort gesetzt,
@@ -719,7 +722,7 @@ keine zurückgebliebenen Actors, 3 Worker-Pods, 17 idle DBOS-Pool-Verbindungen
 ## Abbruch, Timeout, Diagnose
 
 ```sh
-curl -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
+curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
 kubectl -n nestling logs deploy/nestling-app --tail=100
 kubectl -n ate-system exec postgres-0 -c postgres -- psql -U nestling -d nestling \
   -c "select id, status, error_code, left(error,200) from jobs order by created_at desc limit 5;"

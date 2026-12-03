@@ -11,7 +11,7 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 > **Status:** MVP läuft in einem kind-Cluster mit Substrate (Kata +
 > Cloud Hypervisor), goose 1.60.2, agentgateway, PostgreSQL, RustFS, dem
 > Grafana-LGTM-Stack und Jaeger. Interne Entwicklungs- und
-> Einzelbenutzerumgebung, keine Anmeldung.
+> Einzelbenutzerumgebung; die GUI liegt hinter Caddy mit Basic Auth `admin`/`admin`.
 
 ## Features
 
@@ -107,14 +107,14 @@ Ressourcen, agentgateway und Observability – steht in
 Port-Forwards:
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-app 8080:8080
+kubectl -n nestling port-forward svc/nestling-web 8080:8080
 kubectl -n telemetry port-forward svc/grafana 3000:80
 kubectl -n otel-system port-forward svc/jaeger 16686:16686
 kubectl -n telemetry port-forward svc/prometheus 9090:9090
 kubectl -n telemetry port-forward svc/loki 3100:3100
 ```
 
-Dann <http://127.0.0.1:8080> öffnen und einen Job anlegen. Das Modell muss
+Dann <http://127.0.0.1:8080> öffnen (Login `admin`/`admin`) und einen Job anlegen. Das Modell muss
 Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 
 ## Nutzung
@@ -133,7 +133,7 @@ Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 `POST /api/jobs` erwartet `multipart/form-data`:
 
 ```sh
-curl -X POST http://127.0.0.1:8080/api/jobs \
+curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
   -F 'instruction=Lies die Datei und fasse sie zusammen.' \
   -F 'files=@text.txt;type=text/plain'
 ```
@@ -156,7 +156,9 @@ Weitere Endpunkte:
 | `GET` | `/readyz` | Readiness inklusive DB und RustFS |
 | `GET` | `/metrics` | Prometheus-Metriken der Jobverwaltung |
 
-Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar.
+Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar (`admin`/`admin`).
+Über den direkten App-Service (`svc/nestling-app`) entfällt die Basic Auth; er ist
+nur für interne Aufrufe gedacht.
 
 ## Konfiguration
 
@@ -216,11 +218,14 @@ entfallen.
 
 ## Sicherheit und Betriebsgrenze
 
-Nestling ist ein **internes Einzelbenutzersystem ohne Anmeldung**. Es darf
+Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
+Caddy mit HTTP Basic Auth (`admin`/`admin`; nur Dev-Zugangsdaten) und darf
 nicht öffentlich erreichbar sein; der Zugriff erfolgt über Port-Forward oder
-einen bereits abgesicherten internen Zugang.
+einen bereits abgesicherten internen Zugang. Der direkte App-Service
+`nestling-app` hat keine eigene Anmeldung.
 
-- Der Service ist `ClusterIP`; es gibt keinen Ingress und keine Mandanten.
+- Die Services sind `ClusterIP`; die GUI liegt hinter Caddy mit Basic Auth.
+  Es gibt keinen Ingress und keine Mandanten.
 - Mutierende Browser-Anfragen mit fremder `Origin` bzw. `Sec-Fetch-Site`
   werden abgewiesen; Requests ohne Browser-Metadaten von CLI-Clients bleiben
   möglich.

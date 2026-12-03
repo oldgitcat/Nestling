@@ -13,3 +13,4 @@ resources:
   - 42-configmap.yaml
   - 45-rbac.yaml
   - 44-app.yaml
+  - 47-caddy.yaml
