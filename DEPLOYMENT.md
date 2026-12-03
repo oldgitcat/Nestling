@@ -1,0 +1,214 @@
+# Deployment
+
+Die Befehle laufen vom Nestling-Repo-Root in Bash. Vorausgesetzt sind der richtige
+`kubectl`-Kontext, [Substrate v1.0.1 mit MicroVM und agentgateway](docs/OPERATIONS.md#voraussetzungen)
+und die in den Manifesten referenzierten Images. Ohne Internetzugang siehe
+[docs/AIRGAPPED.md](docs/AIRGAPPED.md).
+
+## Images bauen
+
+Für einen App-Build muss `bin/kubectl-ate` ein ausführbares **Linux**-Binary
+für die Architektur des App-Containers sein. Beispiel für das aktuelle amd64-Image:
+
+```sh
+(
+  set -e
+  mkdir -p bin
+  dest="$PWD/bin/kubectl-ate"
+  tmp=$(mktemp -d)
+  cd "$tmp"
+  url=https://github.com/agent-substrate/substrate/releases/download/v1.0.1
+  curl -fsSLO "$url/kubectl-ate-linux-amd64"
+  curl -fsSLO "$url/kubectl-ate-linux-amd64.sha256"
+  sha256sum -c kubectl-ate-linux-amd64.sha256
+  install -m 755 kubectl-ate-linux-amd64 "$dest"
+  rm kubectl-ate-linux-amd64{,.sha256}
+  cd / && rmdir "$tmp"
+)
+
+REGISTRY=localhost:5001
+TAG=dev
+docker build -f docker/app.Dockerfile -t "$REGISTRY/nestling-app:$TAG" .
+docker push "$REGISTRY/nestling-app:$TAG"
+docker build -f docker/runner.Dockerfile --build-arg GOOSE_VERSION=1.60.2 \
+  -t "$REGISTRY/nestling-runner:$TAG" runner/
+docker push "$REGISTRY/nestling-runner:$TAG"
+```
+
+Optionales REA-Profil (benötigt das REA-Basisimage):
+
+```sh
+docker build -f runner/rea.Dockerfile \
+  --build-arg REA_BASE_IMAGE=localhost/gaensestall-rea-job:latest \
+  --build-arg NESTLING_RUNNER_IMAGE="$REGISTRY/nestling-runner:$TAG" \
+  -t "$REGISTRY/nestling-runner-rea:$TAG" runner/
+docker push "$REGISTRY/nestling-runner-rea:$TAG"
+```
+
+Den beim Push ausgegebenen App-Digest in `deploy/core/44-app.yaml` eintragen.
+Bei neuen Runner-Digests zuerst ein neues ActorTemplate anlegen, den Golden Tag
+abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` umstellen.
+
+## Reihenfolge
+
+1. Namespace anlegen:
+
+   ```sh
+   kubectl apply -f deploy/core/00-namespace.yaml
+   ```
+
+2. **Secrets und RustFS-Bootstrap**:
+
+   Auf einer frischen Installation **beide** Secrets anlegen. Die S3-Werte
+   gehören zu Nestlings eigenem RustFS-Benutzer; `rustfs-admin` sind die
+   Admin-Zugangsdaten des RustFS-Servers (kind-Default: `rustfsadmin`).
+
+   ```sh
+   S3_SECRET_KEY=$(openssl rand -hex 32)
+   kubectl -n nestling create secret generic nestling-secrets \
+     --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+     --from-literal=S3_ACCESS_KEY=nestling-app \
+     --from-literal=S3_SECRET_KEY="$S3_SECRET_KEY"
+   unset S3_SECRET_KEY
+   kubectl -n nestling create secret generic rustfs-admin \
+     --from-literal=ACCESS_KEY=rustfsadmin \
+     --from-literal=SECRET_KEY=rustfsadmin
+   ```
+
+   Auf einem bestehenden Cluster nur `rustfs-admin` ergänzen und
+   `nestling-secrets` unverändert lassen.
+
+   Danach die NetworkPolicy und den deklarativen Bootstrap-Job anwenden. Der
+   Job legt Bucket, Policy und Benutzer an, setzt das Benutzerpasswort auf den
+   Wert aus `nestling-secrets` und hängt die Policy an:
+
+   ```sh
+   kubectl apply -f deploy/substrate/41-rustfs-nestling.yaml
+   kubectl apply -k deploy/substrate/bootstrap
+   kubectl -n nestling wait --for=condition=complete job/nestling-rustfs-bootstrap --timeout=300s
+   kubectl -n nestling logs job/nestling-rustfs-bootstrap
+   ```
+
+   Die Policy liegt in
+   `deploy/substrate/bootstrap/nestling-artifacts-policy.json` und wird als
+   ConfigMap gemountet. Der Job löscht sich fünf Minuten nach Erfolg selbst.
+   Nach einem RustFS-Wipe einfach erneut anwenden; falls er noch existiert,
+   vorher `kubectl -n nestling delete job nestling-rustfs-bootstrap` ausführen.
+   Die App prüft beim Start nur noch, ob der Bucket existiert; sie legt weder
+   Buckets an noch darf sie `ate-snapshots` lesen.
+
+3. Datenbank und Netzwerkzugang:
+
+   Nestling nutzt Substrates PostgreSQL und RustFS in `ate-system`. Der
+   Datenbank-Zugang wird einmalig eingerichtet (Details in
+   [der Betriebsanleitung](docs/OPERATIONS.md#postgresql)):
+
+   ```sh
+   kubectl apply --server-side --field-manager=nestling-postgres --force-conflicts \
+     -f deploy/substrate/40-postgres-nestling.yaml
+   PW=$(kubectl -n nestling get secret nestling-secrets \
+     -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+   kubectl -n ate-system exec -i postgres-0 -c postgres -- \
+     psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" \
+     < deploy/substrate/postgres-nestling.sql
+
+   unset PW
+   ```
+
+4. Substrate-Ressourcen:
+
+   ```sh
+   # Nur bei Erstinstallation:
+   kubectl ate create atespace nestling
+   kubectl apply -f deploy/substrate/10-worker-pool.yaml
+   kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
+   # Optional: REA-Sandbox
+   kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml
+   kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
+   kubectl ate get actor-template -a nestling   # GOLDEN TAG abwarten
+   ```
+
+5. Modell-Proxy:
+
+   Auf einem neuen Cluster den öffentlichen JWKS abrufen und **vor** dem
+   Anwenden in `deploy/agentgateway/20-tracing.yaml` unter `jwks.inline`
+   eintragen. Das Gateway verwendet ihn, um die Actor-JWTs zu prüfen:
+
+   ```sh
+   kubectl get --raw '/api/v1/namespaces/ate-system/services/https:idp:https/proxy/openid/v1/jwks'
+   ```
+
+   ```sh
+   read -rsp 'OpenRouter API key: ' OPENROUTER_API_KEY; echo
+   kubectl -n agentgateway-system create secret generic openrouter-api-key \
+     --from-literal=api-key="$OPENROUTER_API_KEY" \
+     --dry-run=client -o yaml | kubectl apply -f -
+   unset OPENROUTER_API_KEY
+   kubectl apply -k deploy/agentgateway
+   ```
+
+6. Observability:
+
+   ```sh
+   kubectl create namespace telemetry --dry-run=client -o yaml | kubectl apply -f -
+   kubectl apply -k deploy/observability
+   kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
+     -k deploy/observability/jaeger
+   kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
+     -k deploy/observability/substrate/collector
+   ```
+
+   Sobald `agentgateway-proxy`, `kubernetes-pods` und `otel-collector-self`
+   in **Prometheus → Targets** im Namespace `telemetry` gesund sind, den
+   zweiten Prometheus entfernen (auch nach einem Substrate-Reinstall):
+
+   ```sh
+   kubectl -n otel-system delete deployment/prometheus service/prometheus --ignore-not-found
+   ```
+
+   `deploy/observability` startet **einen** Pod `otel-lgtm` mit Grafana,
+   Loki und Prometheus. Tempo, Pyroscope und der Collector des Images sind
+   abgeschaltet; Traces liegen ausschließlich in Jaeger (`otel-system`), das
+   Grafana als Datenquelle nutzt, und Logs gehen direkt vom
+   Substrate-Collector an Loki.
+
+7. App starten und die Verbindung zu PostgreSQL und RustFS prüfen:
+
+   ```sh
+   kubectl apply -k deploy/core
+   kubectl -n nestling rollout status deployment/nestling-app
+   kubectl get --raw '/api/v1/namespaces/nestling/services/http:nestling-app:8080/proxy/readyz'
+   ```
+
+Die ausführliche Betriebsanleitung steht in
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+## Tests und Lint
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt ruff
+(
+  set -e
+  pg=$(docker run -d --rm -p 127.0.0.1::5432 \
+    -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling postgres:18-alpine)
+  trap 'docker stop "$pg" >/dev/null' EXIT
+  for i in {1..30}; do
+    docker exec "$pg" pg_isready -h 127.0.0.1 -U nestling -d nestling >/dev/null && break
+    sleep 1
+  done
+  docker exec "$pg" pg_isready -h 127.0.0.1 -U nestling -d nestling
+  NESTLING_TEST_POSTGRES_URL="postgresql://nestling:nestling@$(docker port "$pg" 5432/tcp)/nestling" \
+    .venv/bin/python -m pytest -q
+)
+.venv/bin/python -m ruff check --select I,F nestling runner tests
+git diff --check
+```
+
+## Rollback
+
+Für einen Runner-Rollback ein verfügbares Image mit Actor-Header und das
+zugehörige Template mit Golden Tag wählen, das Profil in
+`deploy/core/42-configmap.yaml` anpassen und die App neu ausrollen.
+`deploy/substrate/20-runner-template.previous.yaml` ist dafür ungeeignet:
+Dieser Runner sendet `X-Nestling-Actor` nicht und bekommt unter `Strict` ein `401`.

@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Reconciles Nestling's bucket, IAM user and bucket policy on Substrate's
+# RustFS. Run after creating the rustfs-admin and nestling-secrets Secrets:
+#
+#   kubectl apply -k deploy/substrate/bootstrap
+namespace: nestling
+resources:
+  - job.yaml
+configMapGenerator:
+  - name: nestling-rustfs-policy
+    files:
+      - nestling-artifacts-policy.json
+    options:
+      disableNameSuffixHash: true

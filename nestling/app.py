@@ -99,7 +99,7 @@ def create_app(services: Services | None = None) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         svc.store.init_schema()
-        svc.objects.ensure_bucket()
+        svc.objects.check_bucket()
         workflow.configure_services(
             workflow.Services(
                 config=svc.config,

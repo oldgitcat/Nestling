@@ -1,6 +1,5 @@
-# Optional REA runner template. Build the image with
-#   make runner-rea-image TAG=<tag>
-# and replace the digest below with the printed RepoDigest. Create with:
+# Optional REA runner template. Build and push the image as described in
+# DEPLOYMENT.md and set the digest below. Create with:
 #   kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
 metadata:
   atespace: nestling

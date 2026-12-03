@@ -90,8 +90,11 @@ Nach einem Reinstall oder Teardown wieder anwenden:
   NetworkPolicy), danach Rolle/Datenbank per
   `deploy/substrate/postgres-nestling.sql` anlegen und die vorher gesicherte
   Nestling-DB zurückspielen.
-- `deploy/observability/jaeger` (2.20.0-Pin), `substrate/collector` und
-  `substrate/disable-prometheus`.
+- Den RustFS-Bucket, den Benutzer `nestling-app` und dessen Bucket-Policy
+  gemäß [Deployment](../DEPLOYMENT.md#reihenfolge) einrichten und die
+  gesicherten Artefakte zurückspielen.
+- `deploy/observability/jaeger` (2.20.0-Pin) und den Collector-Override
+  anwenden; den zusätzlichen Prometheus wie unten beschrieben entfernen.
 - Den Inline-JWKS in `deploy/agentgateway/20-tracing.yaml` aus
   `https://idp.ate-system.svc/openid/v1/jwks` aktualisieren; der IdP erzeugt
   beim Neuaufbau neue Schlüssel.
@@ -121,28 +124,8 @@ liegen.
 
 ## Images bauen
 
-Kurzweg: `make images` baut und pusht App und Standard-Runner und zeigt die
-Digests. Das optionale REA-Image baut `make runner-rea-image`; es setzt ein
-Docker-erreichbares Basis-Image voraus (`REA_BASE_IMAGE`, Default
-`localhost/gaensestall-rea-job:latest`). Die folgenden Befehle sind die
-manuelle Variante.
-
-```sh
-# Runner (im Sandbox). goose wird beim Build aus dem offiziellen Release geholt.
-docker build -f docker/runner.Dockerfile --build-arg GOOSE_VERSION=1.60.2 \
-  -t localhost:5001/nestling-runner:dev runner/
-docker push localhost:5001/nestling-runner:dev
-docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-runner:dev
-# -> Digest in deploy/substrate/20-runner-template.yaml und deploy/core/42-configmap.yaml eintragen
-
-# App (FastAPI + DBOS + kubectl-ate)
-mkdir -p bin
-(cd substrate && CGO_ENABLED=0 go build -o ../bin/kubectl-ate ./cmd/kubectl-ate)
-docker build -f docker/app.Dockerfile -t localhost:5001/nestling-app:dev .
-docker push localhost:5001/nestling-app:dev
-docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-app:dev
-# -> Digest in deploy/core/44-app.yaml eintragen
-```
+Die manuellen Build- und Push-Befehle für App, Standard-Runner und optionalen
+REA-Runner stehen in [DEPLOYMENT.md](../DEPLOYMENT.md#images-bauen).
 
 App und ActorTemplate referenzieren **per Digest gepinnte** Images. Für einen
 neuen Runner-Digest einen neuen Template-Namen in
@@ -199,8 +182,7 @@ deutlich größer (mehrere GiB) und braucht einen eigenen WorkerPool mit mehr
 Speicher:
 
 ```sh
-make runner-rea-image TAG=dev
-# -> Digest in deploy/substrate/20-runner-template.rea.yaml und
+# Nach dem Build: Digest in deploy/substrate/20-runner-template.rea.yaml und
 #    NESTLING_RUNNER_PROFILES in deploy/core/42-configmap.yaml eintragen
 
 kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml
@@ -230,15 +212,9 @@ Actor-JWT-Injection hinzu. Details unter
 
 ## Secrets und Konfiguration
 
-Secret `nestling-secrets` (Postgres, RustFS), am Arbeitsrechner erzeugt und
-nie committet:
-
-```sh
-kubectl -n nestling create secret generic nestling-secrets \
-  --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=S3_ACCESS_KEY=rustfsadmin \
-  --from-literal=S3_SECRET_KEY=rustfsadmin
-```
+`nestling-secrets` enthält das PostgreSQL-Passwort und den S3-Schlüssel
+des RustFS-Benutzers `nestling-app`. Bucket, Policy und Secret werden
+[beim Deployment](../DEPLOYMENT.md#reihenfolge) eingerichtet.
 
 Der Modellschlüssel liegt **nicht** hier, sondern in
 `agentgateway-system/openrouter-api-key` (siehe unten). `deploy/examples/secret.example.yaml`
@@ -444,15 +420,13 @@ ob alle drei Scrape-Jobs (`agentgateway-proxy`, `kubernetes-pods`,
 Prometheus in `otel-system` entfernen:
 
 ```sh
-make disable-prometheus
+kubectl -n otel-system delete deployment/prometheus service/prometheus --ignore-not-found
 ```
 
-Der Target skaliert das Deployment auf null und löscht anschließend Deployment
-und Service. `ate-setup` legt beides bei einem Reinstall wieder an; danach den
-Target erneut ausführen. Collector und Jaeger laufen weiter. Der alte
-Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Nach einem
-erneuten Substrate-Setup die Replikazahl prüfen und den Override bei Bedarf
-erneut anwenden. Für die lokale Prometheus-Oberfläche:
+`ate-setup` legt beide Ressourcen bei einem Reinstall wieder an; danach
+den Befehl erneut ausführen. Collector und Jaeger laufen weiter. Der alte
+Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Für die
+lokale Prometheus-Oberfläche:
 
 ```sh
 kubectl -n telemetry port-forward svc/prometheus 9090:9090
@@ -823,22 +797,8 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 
 ## Tests
 
-Kurzweg: `make test` startet den temporären PostgreSQL-Container, führt die
-Suite aus und räumt ihn wieder auf. Manuell:
-
-```sh
-.venv/bin/pip install -r requirements-dev.txt
-
-# API- und Workflow-Tests brauchen ein Postgres; reine Unit-Tests laufen ohne
-docker run -d --rm --name nestling-test-pg \
-  -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling -e POSTGRES_DB=nestling \
-  -p 55432:5432 postgres:18-alpine
-
-NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
-  .venv/bin/pytest -q
-```
-
-Ergebnis (letzter Lauf): **92 passed** (plus 15 Subtests). Abgedeckt:
+Die manuellen Befehle für den temporären PostgreSQL-Testcontainer, pytest und
+Ruff stehen in [DEPLOYMENT.md](../DEPLOYMENT.md#tests-und-lint). Abgedeckt:
 Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
 Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
 erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`
@@ -893,10 +853,11 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   gemerged und veröffentlicht ist, kann der Image-Pin in
   `deploy/observability/jaeger/11-jaeger.yaml` entfallen.
   Jaeger speichert auf dem PVC `jaeger-data` (14 Tage Retention).
-- **RustFS-Zugang**: Der kind-Install nutzt die Upstream-Defaults
-  `rustfsadmin`/`rustfsadmin`; der Dienst ist nur aus `nestling` (App) und den
-  Substrate-Pods erreichbar. Für andere Umgebungen eigene Credentials setzen
-  und `nestling-secrets` sowie die RustFS-Deployments anpassen.
+- **RustFS-Zugang**: Der Bootstrap-Job in `deploy/substrate/bootstrap` legt
+  Bucket und Benutzer `nestling-app` an und hängt die Bucket-Policy an. Er
+  liest die Admin-Credentials aus `rustfs-admin` und den App-Schlüssel aus
+  `nestling-secrets`. Die App darf im Bucket `nestling` lesen, schreiben und
+  löschen, aber weder Buckets anlegen noch `ate-snapshots` lesen.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki und
   Prometheus auf dem PVC `lgtm-data` (10 GiB, `local-path`).

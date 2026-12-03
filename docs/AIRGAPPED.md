@@ -111,7 +111,7 @@ eigenen Build/Spiegel verwenden.
 
 | Zweck | Image |
 |---|---|
-| App | `localhost:5001/nestling-app@sha256:930cff04…` |
+| App | `localhost:5001/nestling-app@sha256:cdc4e7bd…` |
 | Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
 | Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
@@ -161,6 +161,7 @@ Release-Set, nicht für Nestling.
 | Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
 | Prometheus (falls nicht deaktiviert) | `prom/prometheus:v3.15.1@sha256:fa330227…` |
 | RustFS-Bucket-Init | `amazon/aws-cli:2.38.5@sha256:c8156a0e…` |
+| RustFS-CLI (Bootstrap-Job) | `rustfs/rc:v0.1.38@sha256:3c080aff…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
 | kind-Node (nur wenn kind neu erstellt wird) | `kindest/node:<version>` |
 
@@ -223,12 +224,16 @@ die Binaries sind danach eigenständig.
 
 ### 3.3 App- und Runner-Image bauen
 
-Wenn die interne Registry vom Internet-PC erreichbar ist, baut und pusht das
-Makefile beide Images:
+Wenn die interne Registry vom Internet-PC erreichbar ist, dort direkt bauen
+und pushen:
 
 ```sh
 cd "$SRC"
-make images REGISTRY="$REGISTRY/nestling" TAG=airgap
+docker build -f docker/app.Dockerfile -t "$REGISTRY/nestling/nestling-app:airgap" .
+docker push "$REGISTRY/nestling/nestling-app:airgap"
+docker build -f docker/runner.Dockerfile --build-arg GOOSE_VERSION=1.60.2 \
+  -t "$REGISTRY/nestling/nestling-runner:airgap" runner/
+docker push "$REGISTRY/nestling/nestling-runner:airgap"
 ```
 
 Ohne Registry-Zugriff lokal bauen und als Tar mitnehmen:
@@ -269,6 +274,7 @@ mirror() {
 
 mirror docker.io/library/postgres:18-alpine postgres-18-alpine
 mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
+mirror docker.io/rustfs/rc:v0.1.38 rustfs-rc-v0.1.38
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
 mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
@@ -410,7 +416,9 @@ git archive --format=tar.gz --output="$BUNDLE/nestling-src.tar.gz" main
 Zusätzlich kopieren:
 
 - `deploy/` (oder das Quellarchiv reicht)
-- `docs/AIRGAPPED.md`
+- `DEPLOYMENT.md`, `docs/AIRGAPPED.md`
+- Das Image `rustfs/rc:v0.1.38` für den deklarativen Bootstrap-Job (siehe
+  `deploy/substrate/bootstrap/`).
 - deine angepasste `AgentgatewayModel`-Datei für den internen Modellendpunkt
 
 ### 3.7 Prüfsummen
@@ -453,6 +461,7 @@ copy() {
 # Drittanbieter
 copy postgres-18-alpine library/postgres:18-alpine
 copy rustfs-1.0.3 library/rustfs:1.0.3
+copy rustfs-rc-v0.1.38 rustfs/rc:v0.1.38
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
 copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
@@ -577,6 +586,8 @@ sed -i "s#postgres:18-alpine@#$REGISTRY/library/postgres:18-alpine@#g" \
   $(grep -Rl 'postgres:18-alpine@' manifests)
 sed -i "s#rustfs/rustfs:1.0.3@#$REGISTRY/library/rustfs:1.0.3@#g" \
   $(grep -Rl 'rustfs/rustfs:1.0.3@' manifests)
+sed -i "s#rustfs/rc:v0.1.38@#$REGISTRY/rustfs/rc:v0.1.38@#g" \
+  "$NESTLING/deploy/substrate/bootstrap/job.yaml"
 sed -i "s#otel/opentelemetry-collector-contrib:0.163.2@#$REGISTRY/otel/opentelemetry-collector-contrib:0.163.2@#g" \
   $(grep -Rl 'otel/opentelemetry-collector-contrib:0.163.2@' manifests)
 sed -i "s#jaegertracing/jaeger:2.22.0@#$REGISTRY/jaegertracing/jaeger:2.22.0@#g" \
@@ -594,7 +605,7 @@ sed -i "s#cr.agentgateway.dev/agentgateway:v1.7.0@#$REGISTRY/agentgateway/agentg
 Prüfen:
 
 ```sh
-grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
+grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: rustfs/rc\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
   "$NESTLING/deploy" "$SUBSTRATE/manifests"
 ```
 
@@ -855,11 +866,12 @@ agentgateway erreicht den internen Modellendpunkt. Der Actor-JWT-Modus bleibt
 export PATH="$BUNDLE/bin:$PATH"   # für kubectl-ate
 
 kubectl apply -f "$NESTLING/deploy/core/00-namespace.yaml"
-kubectl -n nestling create secret generic nestling-secrets \
-  --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=S3_ACCESS_KEY=nestling \
-  --from-literal=S3_SECRET_KEY="$(openssl rand -hex 16)"
 ```
+
+Vom Verzeichnis `$NESTLING` aus die Schritte für **Secrets und
+RustFS-Bootstrap** sowie den **PostgreSQL-Zugang** in
+[DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge) ausführen. Der Bootstrap-Job
+übernimmt Bucket, Benutzer und Policy; die App braucht keinen Admin-Zugang.
 
 ### 9.2 WorkerPool und ActorTemplate
 
@@ -883,7 +895,8 @@ kubectl -n nestling rollout status deploy/nestling-app
 kubectl apply -k "$NESTLING/deploy/observability"
 kubectl apply --server-side --field-manager=nestling-collector-config --force-conflicts \
   -k "$NESTLING/deploy/observability/substrate/collector"
-make -C "$NESTLING" disable-prometheus
+# Erst prüfen, dass der gemeinsame Prometheus die Targets scrapt:
+kubectl -n otel-system delete deployment/prometheus service/prometheus --ignore-not-found
 ```
 
 ### 9.4 Image-Pull-Secrets

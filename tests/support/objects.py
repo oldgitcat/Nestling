@@ -7,7 +7,7 @@ class InMemoryObjects:
     def __init__(self) -> None:
         self.data: dict[str, bytes] = {}
 
-    def ensure_bucket(self) -> None:
+    def check_bucket(self) -> None:
         return None
 
     def ready(self) -> bool:

@@ -25,13 +25,8 @@ class ObjectStore:
             ),
         )
 
-    def ensure_bucket(self) -> None:
-        try:
-            self.client.head_bucket(Bucket=self.bucket)
-            return
-        except Exception:
-            pass
-        self.client.create_bucket(Bucket=self.bucket)
+    def check_bucket(self) -> None:
+        self.client.head_bucket(Bucket=self.bucket)
 
     def put_stream(self, key: str, stream, size: int, media_type: str = "application/octet-stream") -> None:
         """Upload a seekable stream without loading it into memory."""
@@ -44,7 +39,7 @@ class ObjectStore:
 
     def ready(self) -> bool:
         try:
-            self.client.head_bucket(Bucket=self.bucket)
+            self.check_bucket()
             return True
         except Exception:
             return False

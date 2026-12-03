@@ -25,6 +25,12 @@ spec:
           podSelector:
             matchLabels:
               app: nestling-app
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: nestling-rustfs-bootstrap
       ports:
         - protocol: TCP
           port: 9000

@@ -238,31 +238,8 @@ einen bereits abgesicherten internen Zugang.
 
 ## Tests
 
-```sh
-make test
-```
-
-Das Makefile startet einen temporären PostgreSQL-Container, führt die Suite
-aus und räumt ihn wieder auf. Voraussetzung: `.venv` mit
-`requirements-dev.txt`.
-
-<details>
-<summary>Ohne Make</summary>
-
-```sh
-.venv/bin/pip install -r requirements-dev.txt
-
-docker run -d --rm --name nestling-test-pg \
-  -e POSTGRES_USER=nestling -e POSTGRES_PASSWORD=nestling \
-  -e POSTGRES_DB=nestling -p 55432:5432 postgres:18-alpine
-
-NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestling \
-  .venv/bin/pytest -q
-```
-
-</details>
-
-Aktueller Stand: **92 passed** (plus 15 Subtests). Abgedeckt sind unter
+Die [Befehle für Tests und Lint](DEPLOYMENT.md#tests-und-lint) verwenden
+einen temporären PostgreSQL-Container. Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.
@@ -317,7 +294,7 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   Tracing, Logs, Fehlerdiagnose.
 - [Air-gapped Installation](docs/AIRGAPPED.md) – Images spiegeln, Bundle
   schnüren und Nestling in einem Cluster ohne Internet installieren.
-- [Deployment-Übersicht](deploy/README.md) – Reihenfolge und was mit
+- [Manuelles Deployment](DEPLOYMENT.md) – Reihenfolge und was mit
   `kubectl apply` vs. `kubectl ate` angewendet wird.
 
 ## Lizenz

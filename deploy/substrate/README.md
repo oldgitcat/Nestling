@@ -12,7 +12,7 @@ kubectl ate get actor-template -a nestling
 
 - `20-runner-template.yaml` ist das Standard-Template.
 - `20-runner-template.rea.yaml` ist das optionale REA-Template. Es erwartet
-  das Image aus `make runner-rea-image` und einen eigenen WorkerPool
+  das [REA-Image](../../DEPLOYMENT.md#images-bauen) und einen eigenen WorkerPool
   (`11-worker-pool-rea.yaml`), weil die REA-Werkzeuge mehr Speicher brauchen.
 - Beide Templates müssen einen **GOLDEN TAG** bekommen, bevor neue Jobs sie
   verwenden.
@@ -31,3 +31,6 @@ kubectl ate get actor-template -a nestling
 - PostgreSQL und RustFS laufen in `ate-system`. `40-postgres-nestling.yaml`
   und `41-rustfs-nestling.yaml` öffnen der App den Zugang; die Datenbankrolle
   legt `postgres-nestling.sql` an.
+- `bootstrap/` legt den Nestling-Bucket, den Benutzer `nestling-app` und
+  dessen Bucket-Policy als Job an. Vorher `nestling-secrets` und
+  `rustfs-admin` anlegen; Details in [DEPLOYMENT.md](../../DEPLOYMENT.md#reihenfolge).

@@ -7,7 +7,7 @@ kind: Kustomization
 #
 # Nestling shares Substrate's PostgreSQL and RustFS in ate-system; the
 # database role is created with deploy/substrate/postgres-nestling.sql. See
-# deploy/README.md.
+# DEPLOYMENT.md.
 resources:
   - 00-namespace.yaml
   - 42-configmap.yaml
