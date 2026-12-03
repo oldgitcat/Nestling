@@ -54,8 +54,8 @@ flowchart TB
     AGW --> OR[OpenRouter]
     A --> LGTM[Grafana LGTM<br/>Grafana · Loki · Prometheus]
     A --> COL[OTel-Collector]
-    COL --> LGTM
-    COL --> JAEGER[(Jaeger)]
+    COL -- logs --> LGTM
+    COL -- traces --> JAEGER[(Jaeger)]
     AGW -. metrics .-> LGTM
     COL -. metrics .-> LGTM
 ```
@@ -206,11 +206,13 @@ Grafana-Dashboards:
 - **Nestling Logs:** archiviertes goose-Transkript und stderr, Job-Liste/Dropdown, 30-s-Refresh.
 
 Alle Traces laufen über den OTel-Collector und werden ausschließlich in
-**Jaeger** gespeichert. Grafana nutzt Jaeger als Datenquelle (Suche,
-Trace-Ansicht, Service-Graph, Trace-zu-Logs nach Loki); die Job-Seite verlinkt
-den Trace in das Dashboard **Nestling Trace**. Jaeger ist auf **2.20.0**
-gepinnt: Grafanas Jaeger-Plugin fragt noch die v1-Query-API ab, die Jaeger 2.21
-entfernt hat. Sobald das Plugin die v3-API nutzt, kann der Pin entfallen.
+**Jaeger** gespeichert. Derselbe Collector schickt Logs direkt an **Loki**;
+der Grafana-Pod startet keinen eigenen Collector mehr. Grafana nutzt Jaeger als
+Datenquelle (Suche, Trace-Ansicht, Service-Graph, Trace-zu-Logs nach Loki); die
+Job-Seite verlinkt den Trace in das Dashboard **Nestling Trace**. Jaeger ist auf
+**2.20.0** gepinnt: Grafanas Jaeger-Plugin fragt noch die v1-Query-API ab, die
+Jaeger 2.21 entfernt hat. Sobald das Plugin die v3-API nutzt, kann der Pin
+entfallen.
 
 ## Sicherheit und Betriebsgrenze
 

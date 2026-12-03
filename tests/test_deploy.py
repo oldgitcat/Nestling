@@ -89,6 +89,22 @@ def test_lgtm_does_not_start_tempo():
     assert not any(item["name"].startswith("TEMPO") for item in container["env"])
 
 
+def test_lgtm_runs_only_grafana_loki_and_prometheus():
+    script = (ROOT / "deploy/observability/lgtm/run-all.sh").read_text(encoding="utf-8")
+    started = {
+        line.split("./", 1)[1]
+        for line in script.splitlines()
+        if line.startswith("start ./")
+    }
+    assert started == {"run-grafana.sh", "run-loki.sh", "run-prometheus.sh"}
+
+    documents = _load_all(ROOT / "deploy/observability/10-lgtm.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    ports = {port["name"] for port in container["ports"]}
+    assert {"otlp-grpc", "otlp-http", "pyroscope"}.isdisjoint(ports)
+
+
 def test_grafana_uses_jaeger_for_traces():
     config = _load(ROOT / "deploy/observability/lgtm/grafana-datasources.yaml")
     sources = {item["name"]: item for item in config["datasources"]}
@@ -96,6 +112,7 @@ def test_grafana_uses_jaeger_for_traces():
     assert sources["Jaeger"]["uid"] == "jaeger"
     assert "jaeger.otel-system.svc.cluster.local" in sources["Jaeger"]["url"]
     assert "Tempo" not in sources
+    assert "Pyroscope" not in sources
 
 
 def test_jaeger_is_pinned_to_the_v1_query_api():
@@ -114,10 +131,15 @@ def test_dashboards_have_no_tempo_datasource():
         assert '"tempo"' not in text, path.name
 
 
-def test_collector_does_not_send_traces_to_lgtm():
+def test_collector_sends_logs_directly_to_loki():
     config = _load(ROOT / "deploy/observability/substrate/collector/lgtm.yaml")
     traces = config["service"]["pipelines"].get("traces")
     assert traces is None or "otlp/lgtm" not in traces["exporters"]
+
+    logs = config["service"]["pipelines"]["logs"]["exporters"]
+    assert "otlphttp/loki" in logs
+    assert "otlp/lgtm" not in logs
+    assert "loki.telemetry.svc.cluster.local" in config["exporters"]["otlphttp/loki"]["endpoint"]
 
 
 def test_jaeger_stores_traces_on_a_volume():

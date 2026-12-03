@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Start the Grafana LGTM components that Nestling uses. The image's run-all.sh
-# also starts Tempo; Nestling stores traces in Jaeger instead.
+# Start the Grafana LGTM components that Nestling uses. Tempo, Pyroscope and
+# the image's collector are not started: traces live in Jaeger, profiles are
+# unused, and the Substrate collector sends logs directly to Loki.
 #
 # The container runs this script directly, so it owns supervision: when any
 # component exits the stack stops and Kubernetes restarts the pod.
@@ -25,9 +26,7 @@ trap 'cleanup; exit 0' TERM INT
 
 start ./run-grafana.sh
 start ./run-loki.sh
-start ./run-otelcol.sh
 start ./run-prometheus.sh
-start ./run-pyroscope.sh
 
 status=0
 wait -n || status=$?

@@ -58,7 +58,7 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
 | Modellendpunkt | agentgateway v1.7.0; Beispiel OpenRouter, Modell/Provider im `AgentgatewayModel` konfigurierbar |
 | agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
-| Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod, ohne Tempo) |
+| Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Prometheus 3.16.0 (ein Pod, ohne Tempo, Pyroscope und eigenen Collector) |
 | Jaeger | 2.20.0 mit Badger auf PVC, 14 Tage Retention (v1-Query-API für Grafana) |
 
 ### Substrate-Release
@@ -411,12 +411,11 @@ kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
   -k deploy/observability/jaeger
 ```
 
-- `10-lgtm.yaml` – **ein** Pod `otel-lgtm` mit Grafana 13.3.1, Loki 3.7.10,
-  Prometheus 3.16.0 und einem OpenTelemetry Collector. Tempo ist abgeschaltet:
-  `lgtm/run-all.sh` startet die übrigen Komponenten, und eigene Datasource-
-  und Collector-Dateien ersetzen die Tempo-Verweise des Images. OTLP lauscht
-  auf 4317 (gRPC) und 4318 (HTTP); Grafana auf 3000, Loki auf 3100,
-  Prometheus auf 9090.
+- `10-lgtm.yaml` – **ein** Pod `otel-lgtm` mit Grafana 13.3.1, Loki 3.7.10
+  und Prometheus 3.16.0. Tempo, Pyroscope und der Collector des Images sind
+  abgeschaltet: `lgtm/run-all.sh` startet nur die drei Komponenten, und die
+  eigene Datasource-Datei ersetzt die Tempo-/Pyroscope-Verweise des Images.
+  Grafana auf 3000, Loki auf 3100, Prometheus auf 9090.
 - `jaeger/` – persistenter Speicher für Substrates Jaeger-Deployment in
   `otel-system` (Badger auf dem PVC `jaeger-data`, 14 Tage Retention) und
   Pin auf 2.20.0. 2.21 hat die v1-Query-API entfernt, die Grafanas
@@ -425,7 +424,7 @@ kubectl apply --server-side --field-manager=nestling-jaeger --force-conflicts \
   Wird getrennt per Server-Side-Apply angewendet, weil es in ein fremdes
   Deployment hineinpatcht.
 - `prometheus.yml` – Scrape-Jobs für agentgateway, die annotierten
-  Nestling-/Substrate-Pods und den OTel-Collector. Die Datei wird per
+  Nestling-/Substrate-Pods und den Substrate-Collector. Die Datei wird per
   ConfigMap unter `/otel-lgtm/prometheus.yaml` gemountet. Nach Änderungen
   mit `promtool check config` prüfen und den Pod neu starten (oder via
   `POST /-/reload` neu laden, ohne die TSDB zu verlieren).
@@ -504,6 +503,9 @@ Substrate-Spans, die Nestling-Job-Spans aus der App und seit der Umstellung
 auch für die agentgateway-Spans: `deploy/agentgateway/20-tracing.yaml` zeigt
 auf den Collector. Dadurch enthält derselbe Trace in Jaeger `nestling`,
 `agentgateway` und – soweit vorhanden – Substrate.
+Derselbe Collector schickt seine Logs über `otlphttp/loki` direkt an
+`loki.telemetry.svc.cluster.local:3100/otlp`; der LGTM-Pod läuft ohne eigenen
+Collector.
 Es gibt keinen Import alter Jaeger-Traces und keine automatische
 Ende-zu-Ende-Korrelation zwischen Substrate und Nestling; Nestling korreliert
 seine Jobs per `traceparent` mit den LLM-Aufrufen von goose.

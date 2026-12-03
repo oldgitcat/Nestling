@@ -1,14 +1,16 @@
 # One Grafana LGTM container for the whole development stack:
-# Grafana, Loki, Prometheus and an OpenTelemetry Collector.
+# Grafana, Loki and Prometheus.
 #
-# This replaces the three hand-maintained Deployments (Prometheus, Grafana,
-# Loki). The upstream image is the source of truth for the component
-# configuration; this repository only supplies the scrape jobs, alert rules,
-# dashboards and the pod-discovery RBAC.
+# This replaces the hand-maintained Deployments (Prometheus, Grafana, Loki).
+# The upstream image is the source of truth for the component configuration;
+# this repository supplies the scrape jobs, alert rules, dashboards and the
+# pod-discovery RBAC.
 #
-# Tempo is disabled: traces are stored and queried in Jaeger (otel-system).
-# The image's run-all.sh is replaced by lgtm/run-all.sh, and the datasource and
-# collector configs are replaced so nothing points at Tempo.
+# Tempo, Pyroscope and the image's own collector are disabled: traces are
+# stored and queried in Jaeger (otel-system), profiles are unused, and the
+# Substrate collector sends logs directly to Loki. The image's run-all.sh is
+# replaced by lgtm/run-all.sh, and the datasource config is replaced so
+# nothing points at Tempo or Pyroscope.
 #
 # Telemetry lives on the `lgtm-data` PVC so logs and metrics survive a
 # pod restart. The PVC uses the cluster's default StorageClass (local-path in
@@ -190,14 +192,8 @@ spec:
               containerPort: 3000
             - name: loki-http
               containerPort: 3100
-            - name: otlp-grpc
-              containerPort: 4317
-            - name: otlp-http
-              containerPort: 4318
             - name: prometheus
               containerPort: 9090
-            - name: pyroscope
-              containerPort: 4040
           readinessProbe:
             httpGet:
               path: /api/health
@@ -220,11 +216,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
-            # Profiles are not part of Nestling's telemetry contract. Keep
-            # Pyroscope off the PVC so its data cannot crowd out logs, metrics
-            # and traces.
-            - name: pyroscope-data
-              mountPath: /data/pyroscope
             - name: tmp
               mountPath: /tmp
             - name: prometheus-config
@@ -246,20 +237,16 @@ spec:
             - name: lgtm-runtime
               mountPath: /otel-lgtm/grafana/conf/provisioning/datasources/grafana-datasources.yaml
               subPath: grafana-datasources.yaml
-            - name: lgtm-runtime
-              mountPath: /otel-lgtm/otelcol-config.yaml
-              subPath: otelcol-config.yaml
-            # The image bundles a Tempo datasource plugin. Mask it so Grafana
-            # does not load the plugin either.
+            # The image bundles Tempo and Pyroscope datasource plugins. Mask
+            # them so Grafana does not load the plugins either.
             - name: tempo-plugin-mask
               mountPath: /otel-lgtm/grafana/data/plugins-bundled/tempo
+            - name: pyroscope-plugin-mask
+              mountPath: /otel-lgtm/grafana/data/plugins-bundled/grafana-pyroscope-datasource
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: lgtm-data
-        - name: pyroscope-data
-          emptyDir:
-            sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
@@ -276,6 +263,8 @@ spec:
           configMap:
             name: lgtm-runtime
         - name: tempo-plugin-mask
+          emptyDir: {}
+        - name: pyroscope-plugin-mask
           emptyDir: {}
 ---
 # Stable service names keep the app config, docs and port-forwards working:
@@ -297,12 +286,6 @@ spec:
     - name: loki-http
       port: 3100
       targetPort: loki-http
-    - name: otlp-grpc
-      port: 4317
-      targetPort: otlp-grpc
-    - name: otlp-http
-      port: 4318
-      targetPort: otlp-http
     - name: prometheus
       port: 9090
       targetPort: prometheus

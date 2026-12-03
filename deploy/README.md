@@ -106,9 +106,10 @@ Substrate-API:
    ```
 
    `deploy/observability` startet **einen** Pod `otel-lgtm` mit Grafana,
-   Loki, Prometheus und einem OpenTelemetry Collector. Tempo ist abgeschaltet;
-   Traces liegen ausschließlich in Jaeger (`otel-system`), das Grafana als
-   Datenquelle nutzt.
+   Loki und Prometheus. Tempo, Pyroscope und der Collector des Images sind
+   abgeschaltet; Traces liegen ausschließlich in Jaeger (`otel-system`), das
+   Grafana als Datenquelle nutzt, und Logs gehen direkt vom
+   Substrate-Collector an Loki.
 
 Die ausführliche Betriebsanleitung steht in
 [`../docs/OPERATIONS.md`](../docs/OPERATIONS.md).

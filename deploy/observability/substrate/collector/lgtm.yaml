@@ -1,11 +1,12 @@
-# Merge with the existing Substrate collector config. Spans go to Jaeger only;
-# logs also go to the Grafana LGTM stack (Loki). Metrics are untouched.
+# Merge with the existing Substrate collector config. Spans go to Jaeger and
+# logs go straight to Loki. Metrics are untouched.
 #
 # The traces pipeline is deliberately absent: Nestling keeps no second trace
-# store, and omitting a key leaves Substrate's own pipeline in place.
+# store, and omitting a key leaves Substrate's own pipeline in place. The LGTM
+# pod no longer runs its own collector, so nothing is forwarded there.
 exporters:
-  otlp/lgtm:
-    endpoint: otel-lgtm.telemetry.svc.cluster.local:4317
+  otlphttp/loki:
+    endpoint: http://loki.telemetry.svc.cluster.local:3100/otlp
     tls:
       insecure: true
     sending_queue:
@@ -13,4 +14,4 @@ exporters:
 service:
   pipelines:
     logs:
-      exporters: [debug, otlp/lgtm]
+      exporters: [debug, otlphttp/loki]

@@ -1,11 +1,14 @@
 apiVersion: 1
 
-# Replaces the datasources file shipped in the otel-lgtm image. Traces come
-# from Jaeger (pinned to 2.20.0 for the v1 query API this plugin uses).
+# Replaces the datasources file shipped in the otel-lgtm image. Tempo and
+# Pyroscope are gone; traces come from Jaeger (pinned to 2.20.0 for the v1
+# query API this plugin uses).
 deleteDatasources:
-  # Grafana keeps provisioned datasources in its database. Remove the Tempo
-  # entry the image created before this file replaced its config.
+  # Grafana keeps provisioned datasources in its database. Remove the entries
+  # the image created before this file replaced its config.
   - name: Tempo
+    orgId: 1
+  - name: Pyroscope
     orgId: 1
 
 datasources:
@@ -52,8 +55,3 @@ datasources:
         tags:
           - key: "service.name"
             value: "service_name"
-
-  - name: Pyroscope
-    type: grafana-pyroscope-datasource
-    uid: pyroscope
-    url: http://127.0.0.1:4040

@@ -28,7 +28,6 @@ configMapGenerator:
     files:
       - lgtm/run-all.sh
       - lgtm/grafana-datasources.yaml
-      - lgtm/otelcol-config.yaml
     options:
       disableNameSuffixHash: true
   - name: grafana-dashboards
