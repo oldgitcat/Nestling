@@ -49,7 +49,7 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | Komponente | Version |
 |---|---|
 | Kubernetes (kind) | v1.37.0 |
-| Agent Substrate | `main` @ `dc747ef8` (MicroVM-Klasse: Kata + Cloud Hypervisor) |
+| Agent Substrate | `v1.0.1` aus Release-Images (MicroVM-Klasse: Kata + Cloud Hypervisor) |
 | Runner-Image | `python:3.12-slim` + goose 1.60.2 (stdlib-Runner) |
 | goose | 1.60.2, Provider `openai` gegen einen OpenAI-kompatiblen Endpunkt |
 | DBOS Transact | 3.6.0 |
@@ -60,6 +60,47 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 | agentgateway | v1.7.0 (CRDs + Control Plane via Helm) |
 | Grafana LGTM | Grafana 13.3.1, Loki 3.7.10, Prometheus 3.16.0, OTel Collector 0.165.0 (ein Pod, ohne Tempo) |
 | Jaeger | 2.20.0 mit Badger auf PVC, 14 Tage Retention (v1-Query-API für Grafana) |
+
+### Substrate-Release
+
+Der Cluster läuft mit dem Release **v1.0.1** aus den veröffentlichten Images
+(`ghcr.io/agent-substrate/substrate/<image>:v1.0.1`, `linux/amd64` und
+`linux/arm64`). Ein Upgrade baut keine Images lokal:
+
+```sh
+git -C substrate fetch --depth 1 origin tag vX.Y.Z
+git -C substrate checkout vX.Y.Z
+cd substrate
+go run ./cmd/ate-setup --kind deploy ate-system \
+  --credential-provider='{"name":"k8s.io"}' \
+  --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client \
+  --image-repo ghcr.io/agent-substrate/substrate \
+  --image-tag vX.Y.Z
+```
+
+Die Manifeste kommen weiter aus dem Tag-Checkout; `--image-repo` überspringt
+nur den `ko`-Build und den Push nach `localhost:5001`. `ate-setup` selbst wird
+aus dem Checkout gestartet (`go run`), das Release liefert dafür nur
+`kubectl-ate`. Dessen Linux-Binary gehört nach `bin/kubectl-ate`, weil das
+App-Image es einbettet.
+
+Nach einem Reinstall oder Teardown wieder anwenden:
+
+- `deploy/substrate/40-postgres-nestling.yaml` (`pg_hba.conf` +
+  NetworkPolicy), danach Rolle/Datenbank per
+  `deploy/substrate/postgres-nestling.sql` anlegen und die vorher gesicherte
+  Nestling-DB zurückspielen.
+- `deploy/observability/jaeger` (2.20.0-Pin), `substrate/collector` und
+  `substrate/disable-prometheus`.
+- Den Inline-JWKS in `deploy/agentgateway/20-tracing.yaml` aus
+  `https://idp.ate-system.svc/openid/v1/jwks` aktualisieren; der IdP erzeugt
+  beim Neuaufbau neue Schlüssel.
+- Nestling-Atespace, WorkerPools und ActorTemplates neu anlegen und die
+  GOLDEN TAGs abwarten.
+
+Ein kompletter Teardown (`ate-setup --kind delete all`) löscht `ate-system`
+inklusive PostgreSQL-PVC. Die Namespaces `nestling` (RustFS, Secrets) und
+`telemetry` bleiben bestehen. Die Nestling-DB vorher mit `pg_dump` sichern.
 
 ## Voraussetzungen
 

@@ -16,6 +16,10 @@ kubectl ate get actor-template -a nestling
   (`11-worker-pool-rea.yaml`), weil die REA-Werkzeuge mehr Speicher brauchen.
 - Beide Templates müssen einen **GOLDEN TAG** bekommen, bevor neue Jobs sie
   verwenden.
+- Die WorkerPools nutzen das Release-Image
+  `ghcr.io/agent-substrate/substrate/ateworker-microvm` (Digest in
+  `10-worker-pool.yaml`). Bei einem Substrate-Release-Upgrade den Digest
+  mitziehen.
 - `20-runner-template.previous.yaml` ist nur für einen Rückwechsel gedacht.
   Das vorherige Template sendet den `X-Nestling-Actor`-Platzhalter nicht; unter
   der `Strict`-JWT-Policy bekommt es `401`. Der Betrieb bleibt `Strict`; ein

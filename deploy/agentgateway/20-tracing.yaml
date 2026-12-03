@@ -53,12 +53,12 @@ spec:
                 "keys": [
                   {
                     "kty": "EC",
-                    "kid": "004ZHhnUbho2I5nrQftoQrB_n0BBBz8n-hhVA23uLpY",
+                    "kid": "OmvQySGYb_OQVG-9MvU0eirGKr2OS7NrMcb9cCiS8VQ",
                     "use": "sig",
                     "alg": "ES256",
                     "crv": "P-256",
-                    "x": "8q4M52E6srsHZnu4ZcRP9oj6ZCc7lV4_QpPGjw7SI00",
-                    "y": "9wKiBYn9p5_qvXt7-e1N0KPkY0MXdGt_jIlvFb-htCg"
+                    "x": "ufmlwD0WPUbAX3XBWpNXJCru_ZbGH_Kez2sCAs2L118",
+                    "y": "NsuM-lSTWnw-aaaS1MiJXURa9xeucVBtB1c_AIXCT6U"
                   }
                 ]
               }

@@ -111,7 +111,7 @@ eigenen Build/Spiegel verwenden.
 
 | Zweck | Image |
 |---|---|
-| App | `localhost:5001/nestling-app@sha256:8bddc93f…` |
+| App | `localhost:5001/nestling-app@sha256:930cff04…` |
 | Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
 | Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
 | RustFS | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
@@ -329,7 +329,7 @@ Variante A: offizielles Release spiegeln (Tag aus deiner Substrate-Version).
 Nur verwenden, wenn dein Checkout zu diesem Release-Tag passt:
 
 ```sh
-SUBSTRATE_TAG=v0.4.1
+SUBSTRATE_TAG=v1.0.1
 for img in ate-idp-server ateapi atecontroller atelet atenet \
   ateworker-gvisor ateworker-microvm kubernetes-secrets \
   objectstore-plugin podcertcontroller envoy-dataplane; do
@@ -344,7 +344,7 @@ pushen (geeignet, wenn die Registry vom Internet-PC erreichbar ist):
 
 ```sh
 cd "$SUBSTRATE"
-VERSION=v0.4.1-airgap KO_DEFAULT_PLATFORMS=linux/amd64 \
+VERSION=v1.0.1-airgap KO_DEFAULT_PLATFORMS=linux/amd64 \
   go run ./cmd/ate-setup publish release-images \
   --ko-docker-repo "$REGISTRY/substrate"
 ```
@@ -360,11 +360,11 @@ verwenden und von dort in OCI-Archive spiegeln:
 docker run -d --rm -p 5000:5000 --name airgap-registry registry:2
 
 cd "$SUBSTRATE"
-VERSION=v0.4.1-airgap KO_DEFAULT_PLATFORMS=linux/amd64 \
+VERSION=v1.0.1-airgap KO_DEFAULT_PLATFORMS=linux/amd64 \
   go run ./cmd/ate-setup publish release-images \
   --ko-docker-repo localhost:5000/substrate
 
-TAG=v0.4.1-airgap
+TAG=v1.0.1-airgap
 for img in ate-idp-server ateapi atecontroller atelet atenet \
   ateworker-gvisor ateworker-microvm kubernetes-secrets \
   objectstore-plugin podcertcontroller envoy-dataplane; do
@@ -374,7 +374,7 @@ done
 ```
 
 > Der `VERSION`-Wert muss die Form `vMAJOR.MINOR.PATCH` oder
-> `vMAJOR.MINOR.PATCH-PRERELEASE` haben. `v0.4.1-airgap` ist gültig.
+> `vMAJOR.MINOR.PATCH-PRERELEASE` haben. `v1.0.1-airgap` ist gültig.
 
 ### 3.6 Charts und Manifeste bündeln
 
@@ -466,7 +466,7 @@ copy agentgateway-controller-v1.7.0 agentgateway/controller:v1.7.0
 copy agentgateway-proxy-v1.7.0 agentgateway/agentgateway:v1.7.0
 
 # Agent Substrate
-SUBSTRATE_TAG=v0.4.1            # oder v0.4.1-airgap aus dem Eigenbau
+SUBSTRATE_TAG=v1.0.1            # oder v1.0.1-airgap aus dem Eigenbau
 for img in ate-idp-server ateapi atecontroller atelet atenet \
   ateworker-gvisor ateworker-microvm kubernetes-secrets \
   objectstore-plugin podcertcontroller envoy-dataplane; do
@@ -558,7 +558,7 @@ sed -i "s#localhost:5001/nestling-runner-rea@sha256:[0-9a-f]*#$REGISTRY/nestling
   deploy/core/42-configmap.yaml deploy/substrate/20-runner-template.rea.yaml
 
 # WorkerPools
-sed -i "s#localhost:5001/ateworker-microvm:latest#$REGISTRY/substrate/ateworker-microvm@sha256:<WORKER_DIGEST>#" \
+sed -i "s#ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:[0-9a-f]*#$REGISTRY/substrate/ateworker-microvm@sha256:<WORKER_DIGEST>#" \
   deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
@@ -597,7 +597,7 @@ sed -i "s#cr.agentgateway.dev/agentgateway:v1.7.0@#$REGISTRY/agentgateway/agentg
 Prüfen:
 
 ```sh
-grep -RIn 'localhost:5001\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
+grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rustfs/\|image: jaegertracing/\|image: prom/\|image: amazon/\|image: otel/\|cr.agentgateway.dev' \
   "$NESTLING/deploy" "$SUBSTRATE/manifests"
 ```
 
@@ -658,7 +658,7 @@ atenet:
 sandboxClasses: microvm
 images:
   repo: $REGISTRY/substrate
-  tag: v0.4.1
+  tag: v1.0.1
 storage:
   bucketName: ate-snapshots
 EOF
@@ -696,7 +696,7 @@ atenet:
 sandboxClasses: microvm
 images:
   repo: registry.airgap.local/substrate
-  tag: v0.4.1
+  tag: v1.0.1
 storage:
   bucketName: <gcs-bucket>
   snapshotLocation: gs://<gcs-bucket>/

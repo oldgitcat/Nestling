@@ -31,7 +31,7 @@ spec:
       serviceAccountName: nestling-app
       containers:
         - name: app
-          image: localhost:5001/nestling-app@sha256:8bddc93f6d0728b83d6751d49ec13ce13a594868faa98fd0c642576d192e0954
+          image: localhost:5001/nestling-app@sha256:930cff047ec33403b4ef3035528b2e02b4a31a4baf6ec19a04f8b8c28cacba94
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

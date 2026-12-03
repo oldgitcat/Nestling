@@ -16,7 +16,7 @@ spec:
     - name: microvm
       configRef:
         name: microvm
-  workerImage: localhost:5001/ateworker-microvm:latest
+  workerImage: ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:c424bf0ca945bf0b4328d40b2709030f56195e90d7a7599a92b74423769111ab
   template:
     resources:
       limits:
