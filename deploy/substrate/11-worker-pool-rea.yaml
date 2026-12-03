@@ -1,0 +1,26 @@
+# Worker pool for the optional REA (reverse-engineering) runner. The standard
+# pool stays small; REA jobs get their own workers because Ghidra, the JDK and
+# Frida need more memory than the standard actor.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: nestling-runner-rea
+  namespace: nestling
+  labels:
+    workload: nestling-runner-rea
+spec:
+  # Two workers are enough for the default global job concurrency of 2.
+  replicas: 2
+  sandboxClasses:
+    - name: microvm
+      configRef:
+        name: microvm
+  workerImage: localhost:5001/ateworker-microvm:latest
+  template:
+    resources:
+      limits:
+        cpu: "2"
+        memory: 5Gi
+      requests:
+        cpu: 500m
+        memory: 1Gi

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nestling.config import Config, _validate
+from nestling.config import Config, RunnerProfile, _validate
 from nestling.db import can_transition
 from nestling.substrate import KubectlAteAdapter
 from nestling.validation import runner_input_name, safe_display_name
@@ -206,3 +206,22 @@ def test_runner_output_names_with_spaces_are_servable(monkeypatch, tmp_path):
                 module.safe_name(bad)
     finally:
         sys.modules.pop(module_name, None)
+
+
+def test_runner_profiles_default_to_the_legacy_single_profile():
+    cfg = _config()
+    assert [profile.id for profile in cfg.profiles] == ["standard"]
+    assert cfg.default_profile.template == "t"
+
+
+def test_runner_profiles_validate_ids_and_default():
+    cfg = _config(
+        runner_profiles=(
+            RunnerProfile("standard", "Standard", "t", "i"),
+            RunnerProfile("rea", "REA", "rea-t", "rea-i"),
+        ),
+        default_runner_profile="rea",
+    )
+    _validate(cfg)
+    assert cfg.default_profile.id == "rea"
+    assert cfg.profile("rea").template == "rea-t"

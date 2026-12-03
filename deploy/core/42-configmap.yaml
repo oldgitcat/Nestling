@@ -15,6 +15,26 @@ data:
   NESTLING_ATESPACE: "nestling"
   NESTLING_RUNNER_TEMPLATE: "nestling-runner-actorauth"
   NESTLING_RUNNER_IMAGE: "localhost:5001/nestling-runner@sha256:fba3b721a7d024a0ea58f384d2cf6c7a12357f36acade2c0743618f1f29b17cb"
+  # Selectable sandboxes. The standard profile is the default; REA adds
+  # Ghidra, JADX, Frida, apktool and other reverse-engineering tools.
+  NESTLING_RUNNER_PROFILES: |
+    [
+      {
+        "id": "standard",
+        "label": "Standard",
+        "description": "Python, Goose und allgemeine Unix-Werkzeuge.",
+        "template": "nestling-runner-actorauth",
+        "image": "localhost:5001/nestling-runner@sha256:fba3b721a7d024a0ea58f384d2cf6c7a12357f36acade2c0743618f1f29b17cb"
+      },
+      {
+        "id": "rea",
+        "label": "Reverse Engineering (REA)",
+        "description": "REA, Ghidra, JADX, Frida, apktool, gdb und weitere RE-Werkzeuge.",
+        "template": "nestling-runner-rea",
+        "image": "localhost:5001/nestling-runner-rea@sha256:5b68d61b4b994cb7873a2d6829be1d7a88452a4e200e06c8e29fd793cd482753"
+      }
+    ]
+  NESTLING_DEFAULT_RUNNER_PROFILE: "standard"
   NESTLING_SUBSTRATE_NAMESPACE: "ate-system"
 
   # Model endpoint (reached from the sandbox through the Substrate egress

@@ -19,8 +19,10 @@ Substrate-API:
 | Ressource | Werkzeug |
 |---|---|
 | Namespace, Postgres, RustFS, ConfigMap, RBAC, App | `kubectl apply -k deploy/core` |
-| WorkerPool | `kubectl apply -f deploy/substrate/10-worker-pool.yaml` |
-| ActorTemplate | `kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml` |
+| WorkerPool (Standard) | `kubectl apply -f deploy/substrate/10-worker-pool.yaml` |
+| WorkerPool (REA) | `kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml` |
+| ActorTemplate (Standard) | `kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml` |
+| ActorTemplate (REA) | `kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml` |
 | Egress-Policy | wird pro Job von der App erzeugt; `30-egress-policy.yaml` ist die Vorlage |
 | agentgateway | `kubectl apply -k deploy/agentgateway` |
 | Observability (Grafana LGTM) | `kubectl apply -k deploy/observability` |
@@ -55,6 +57,9 @@ Substrate-API:
    ```sh
    kubectl apply -f deploy/substrate/10-worker-pool.yaml
    kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
+   # Optional: REA-Sandbox
+   kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml
+   kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
    kubectl ate get actor-template -a nestling   # GOLDEN TAG abwarten
    ```
 

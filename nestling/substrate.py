@@ -48,7 +48,7 @@ class RunnerEndpoint:
 
 
 class SubstrateAdapter(Protocol):
-    def create_actor(self, actor: str) -> None: ...
+    def create_actor(self, actor: str, template: str | None = None) -> None: ...
     def apply_egress_policy(self, actor: str) -> None: ...
     def open_proxy(self, actor: str) -> RunnerEndpoint: ...
     def delete_actor(self, actor: str) -> None: ...
@@ -121,9 +121,16 @@ class KubectlAteAdapter:
     def _actor_args(self) -> list[str]:
         return ["-a", self.atespace]
 
-    def create_actor(self, actor: str) -> None:
+    def create_actor(self, actor: str, template: str | None = None) -> None:
         result = self._run(
-            ["create", "actor", actor, *self._actor_args(), "--template", self.template]
+            [
+                "create",
+                "actor",
+                actor,
+                *self._actor_args(),
+                "--template",
+                template or self.template,
+            ]
         )
         if result.returncode != 0 and "already exists" not in (result.stderr + result.stdout).lower():
             raise RuntimeError(f"create actor failed: {result.stderr.strip() or result.stdout.strip()}")

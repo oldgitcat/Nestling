@@ -29,6 +29,7 @@
     <dt>Beendet</dt><dd>{{ job.ended_at.strftime("%d.%m.%Y %H:%M:%S") if job.ended_at else "—" }}</dd>
     <dt>Laufzeitlimit</dt><dd>{{ job.timeout_seconds }} s</dd>
     <dt>Modell</dt><dd class="mono">{{ job.model_id }}</dd>
+    <dt>Sandbox</dt><dd>{{ sandbox_label|default(job.sandbox|default("—")) }}</dd>
     <dt>Runtime</dt><dd class="mono">{{ job.runtime_ref or "—" }}</dd>
     <dt>Trace-ID</dt><dd class="mono">{{ trace_id }}</dd>
   </dl>

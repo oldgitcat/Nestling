@@ -2,8 +2,9 @@ PYTHON ?= .venv/bin/python
 REGISTRY ?= localhost:5001
 TAG ?= dev
 KUBECTL_ATE ?= bin/kubectl-ate
+REA_BASE_IMAGE ?= localhost/gaensestall-rea-job:latest
 
-.PHONY: help test lint app-image runner-image images
+.PHONY: help test lint app-image runner-image runner-rea-image images
 
 help:
 	@printf '%s\n' \
@@ -11,7 +12,8 @@ help:
 		'  make lint          Ruff und git diff --check' \
 		'  make app-image     App-Image bauen/pushen und Digest ausgeben' \
 		'  make runner-image  Runner-Image bauen/pushen und Digest ausgeben' \
-		'  make images        Beide Images bauen/pushen'
+		'  make runner-rea-image  Optionales REA-Runner-Image bauen/pushen' \
+		'  make images        App- und Standard-Runner bauen/pushen'
 
 test:
 	@docker rm -f nestling-test-pg >/dev/null 2>&1 || true
@@ -45,5 +47,13 @@ runner-image:
 		-t $(REGISTRY)/nestling-runner:$(TAG) runner/
 	docker push $(REGISTRY)/nestling-runner:$(TAG)
 	docker inspect --format='{{index .RepoDigests 0}}' $(REGISTRY)/nestling-runner:$(TAG)
+
+runner-rea-image: runner-image
+	docker build -f runner/rea.Dockerfile \
+		--build-arg REA_BASE_IMAGE=$(REA_BASE_IMAGE) \
+		--build-arg NESTLING_RUNNER_IMAGE=$(REGISTRY)/nestling-runner:$(TAG) \
+		-t $(REGISTRY)/nestling-runner-rea:$(TAG) runner/
+	docker push $(REGISTRY)/nestling-runner-rea:$(TAG)
+	docker inspect --format='{{index .RepoDigests 0}}' $(REGISTRY)/nestling-runner-rea:$(TAG)
 
 images: app-image runner-image

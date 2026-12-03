@@ -1,0 +1,39 @@
+# Optional REA runner template. Build the image with
+#   make runner-rea-image TAG=<tag>
+# and replace the digest below with the printed RepoDigest. Create with:
+#   kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
+metadata:
+  atespace: nestling
+  name: nestling-runner-rea
+workerSelector:
+  matchLabels:
+    workload: nestling-runner-rea
+containers:
+- name: runner
+  image: localhost:5001/nestling-runner-rea@sha256:5b68d61b4b994cb7873a2d6829be1d7a88452a4e200e06c8e29fd793cd482753
+  command:
+  - python3
+  - /opt/nestling/runner.py
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 8080
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: egress-trust
+    mountPath: /run/ate/egress-trust-bundle
+resources:
+  limits:
+    cpuMillicores: 2000
+    memoryBytes: 4294967296
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: egress-trust
+  systemInfo:
+    dataSources:
+    - trustBundle:
+        names:
+        - egress-mitm.ate.dev
+        - system-roots.ate.dev
+        path: trust-bundle.pem

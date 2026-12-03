@@ -152,3 +152,31 @@ def test_kill_reaps_after_sigkill(monkeypatch):
     assert signals == [runner_module.signal.SIGTERM, runner_module.signal.SIGKILL]
     assert proc.waits == 2
     assert proc.returncode == -9
+
+
+def test_agent_env_forwards_rea_settings(monkeypatch):
+    monkeypatch.setenv("NESTLING_GOOSE_EXTENSIONS", "rea:/opt/gaensestall/rea-mcp")
+    monkeypatch.setenv("NESTLING_GOOSE_SKILLS_DIR", "/opt/gaensestall/sandbox-skills")
+    monkeypatch.setenv("GHIDRA_INSTALL_DIR", "/opt/ghidra")
+    runner = runner_module.Runner()
+
+    env = runner._agent_env()
+
+    assert env["NESTLING_GOOSE_EXTENSIONS"] == "rea:/opt/gaensestall/rea-mcp"
+    assert env["NESTLING_GOOSE_SKILLS_DIR"] == "/opt/gaensestall/sandbox-skills"
+    assert env["GHIDRA_INSTALL_DIR"] == "/opt/ghidra"
+
+
+def test_seed_skills_copies_image_skills_into_the_workspace(tmp_path, monkeypatch):
+    from runner import agent as agent_module
+
+    source = tmp_path / "image-skills"
+    (source / "rea").mkdir(parents=True)
+    (source / "rea" / "SKILL.md").write_text("---\nname: rea\n---\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(agent_module, "WORKSPACE", str(workspace))
+    monkeypatch.setattr(agent_module, "SKILLS_DIR", str(source))
+
+    agent_module.seed_skills()
+
+    assert (workspace / ".agents" / "skills" / "rea" / "SKILL.md").is_file()

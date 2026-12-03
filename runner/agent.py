@@ -25,6 +25,7 @@ Exit codes (the runner maps any non-zero exit to a failed job):
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -52,6 +53,12 @@ ACTOR_PLACEHOLDER = "injected-by-egress-gateway"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 JSON_START = re.compile(r"[{\[]")
 BUILTIN_EXTENSIONS = ("developer",)
+EXTENSION_SPECS = tuple(
+    item.strip()
+    for item in os.environ.get("NESTLING_GOOSE_EXTENSIONS", "").split(",")
+    if item.strip()
+)
+SKILLS_DIR = os.environ.get("NESTLING_GOOSE_SKILLS_DIR", "")
 TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-01")
 TOOL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 SUBAGENT_SESSION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
@@ -371,6 +378,27 @@ def skill_frontmatter(path: Path) -> dict:
     return fields if "name" in fields else {}
 
 
+def configured_extension_names() -> list[str]:
+    names = list(BUILTIN_EXTENSIONS)
+    for spec in EXTENSION_SPECS:
+        name = spec.split(":", 1)[0].strip()
+        if name:
+            names.append(name)
+    return names
+
+
+def seed_skills() -> None:
+    """Copy image-provided skills into the workspace Goose scans."""
+    if not SKILLS_DIR:
+        return
+    source = Path(SKILLS_DIR)
+    if not source.is_dir():
+        return
+    destination = Path(WORKSPACE) / ".agents" / "skills"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, destination, dirs_exist_ok=True)
+
+
 def configured_skills(cwd: str, env: dict) -> list:
     """Snapshot a bounded subset of Goose's skill roots before the job can write files."""
     home = Path(env["HOME"])
@@ -540,6 +568,7 @@ def main() -> int:
     except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
         return fail(10, f"invalid job: {exc}", result_path)
 
+    seed_skills()
     command = [
         GOOSE_BIN,
         "run",
@@ -548,6 +577,7 @@ def main() -> int:
         "--output-format",
         "stream-json",
         *(arg for name in BUILTIN_EXTENSIONS for arg in ("--with-builtin", name)),
+        *(arg for spec in EXTENSION_SPECS for arg in ("--with-extension", spec)),
         "--max-turns",
         MAX_TURNS,
         "-t",

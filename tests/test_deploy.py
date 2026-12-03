@@ -1,5 +1,6 @@
 """Deployment consistency checks; no cluster required."""
 
+import json
 from pathlib import Path
 
 import yaml
@@ -22,6 +23,32 @@ def test_configmap_runner_matches_actor_template():
     assert config["NESTLING_RUNNER_TEMPLATE"] == template["metadata"]["name"]
     assert config["NESTLING_RUNNER_IMAGE"] == template["containers"][0]["image"]
     assert "@sha256:" in config["NESTLING_RUNNER_IMAGE"]
+
+
+def test_configmap_profiles_match_both_actor_templates():
+    config = _load(ROOT / "deploy/core/42-configmap.yaml")["data"]
+    profiles = {
+        item["id"]: item
+        for item in json.loads(config["NESTLING_RUNNER_PROFILES"])
+    }
+    standard = _load(ROOT / "deploy/substrate/20-runner-template.yaml")
+    rea = _load(ROOT / "deploy/substrate/20-runner-template.rea.yaml")
+
+    assert profiles["standard"]["template"] == standard["metadata"]["name"]
+    assert profiles["standard"]["image"] == standard["containers"][0]["image"]
+    assert profiles["rea"]["template"] == rea["metadata"]["name"]
+    assert profiles["rea"]["image"] == rea["containers"][0]["image"]
+    assert config["NESTLING_DEFAULT_RUNNER_PROFILE"] == "standard"
+    assert "@sha256:" in profiles["rea"]["image"]
+
+
+def test_rea_worker_pool_matches_rea_template_selector():
+    pool = _load(ROOT / "deploy/substrate/11-worker-pool-rea.yaml")
+    template = _load(ROOT / "deploy/substrate/20-runner-template.rea.yaml")
+
+    assert pool["metadata"]["name"] == "nestling-runner-rea"
+    assert template["workerSelector"]["matchLabels"]["workload"] == "nestling-runner-rea"
+    assert pool["spec"]["template"]["resources"]["limits"]["memory"] == "5Gi"
 
 
 def test_app_image_is_digest_pinned():

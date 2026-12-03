@@ -126,3 +126,27 @@ def test_cross_site_browser_mutations_are_rejected():
     assert is_cross_site_request(
         _request({"host": "127.0.0.1:8080", "origin": "null"})
     ) is True
+
+
+def test_job_form_lists_runner_profiles():
+    class Profile:
+        def __init__(self, id, label, description=""):
+            self.id = id
+            self.label = label
+            self.description = description
+
+    html = TEMPLATES.get_template("index.html").render(
+        jobs=[],
+        runner_profiles=[
+            Profile("standard", "Standard"),
+            Profile("rea", "Reverse Engineering (REA)", "REA tools"),
+        ],
+        default_profile="standard",
+        logs_url_for=lambda _job_id: None,
+        trace_url_for=lambda _job_id: None,
+        excerpt=lambda text: text,
+    )
+    assert 'name="sandbox"' in html
+    assert 'value="standard"' in html
+    assert 'value="rea"' in html
+    assert "Reverse Engineering (REA)" in html

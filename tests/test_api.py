@@ -356,3 +356,26 @@ def test_cleanup_ignores_running_jobs(services):
 
     services.store.transition(job["id"], jobs.FAILED, ended=True)
     assert [row["id"] for row in services.store.jobs_needing_cleanup()] == [job["id"]]
+
+
+@requires_pg
+def test_job_can_select_a_runner_profile(client, services):
+    response = client.post(
+        "/api/jobs", data={"instruction": "reverse", "sandbox": "rea"}
+    )
+    assert response.status_code == 201, response.text
+    job = response.json()
+    assert job["sandbox"] == "rea"
+    assert job["runner_image"] == "rea@sha256:1111"
+
+    done = wait_for(client, job["id"], TERMINAL)
+    assert done["status"] == "succeeded", done
+    assert "nestling-runner-rea" in services.adapter.templates
+
+
+@requires_pg
+def test_unknown_runner_profile_is_rejected(client):
+    response = client.post(
+        "/api/jobs", data={"instruction": "nope", "sandbox": "does-not-exist"}
+    )
+    assert response.status_code == 400

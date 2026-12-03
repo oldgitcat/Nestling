@@ -32,10 +32,14 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if __name__ == "__main__" and not __package__:  # Image entrypoint: python3 runner.py.
-    from agent import BUILTIN_EXTENSIONS, sanitize_telemetry, validated_traceparent
+    from agent import (
+        configured_extension_names,
+        sanitize_telemetry,
+        validated_traceparent,
+    )
 else:
     from runner.agent import (
-        BUILTIN_EXTENSIONS,
+        configured_extension_names,
         sanitize_telemetry,
         validated_traceparent,
     )
@@ -271,7 +275,13 @@ class Runner:
             "NESTLING_GOOSE_BIN",
             "NESTLING_GOOSE_MAX_TURNS",
             "NESTLING_GOOSE_DEBUG",
+            "NESTLING_GOOSE_EXTENSIONS",
+            "NESTLING_GOOSE_SKILLS_DIR",
             "NESTLING_TRUST_BUNDLE",
+            "GHIDRA_INSTALL_DIR",
+            "JAVA_HOME",
+            "REA_KUNA_COMMAND",
+            "REA_JADX_MCP_JAR",
         ):
             if key in os.environ:
                 env[key] = os.environ[key]
@@ -455,7 +465,7 @@ class Runner:
                 "ended_at": self.ended_at,
                 "timeout_seconds": self.job.get("timeout_seconds"),
                 # Launch configuration for the control plane, not skill activity.
-                "extensions_configured": list(BUILTIN_EXTENSIONS),
+                "extensions_configured": configured_extension_names(),
             }
             if self.state in ("succeeded", "failed", "cancelled"):
                 status["telemetry"] = self.telemetry or sanitize_telemetry(None)

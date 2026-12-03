@@ -16,6 +16,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 ## Features
 
 - Job über Web-UI oder JSON-API anlegen, optional Dateien hochladen.
+- **Sandbox-Profil pro Job wählbar**: Standard oder Reverse Engineering (REA)
+  mit Ghidra, JADX, Frida, apktool und weiteren RE-Werkzeugen.
 - **Eine MicroVM pro Job**, kein Container-Fallback.
 - goose mit OpenAI-kompatiblem Endpunkt über **agentgateway**; Provider und
   Modell sind im `AgentgatewayModel` konfigurierbar (Beispiel:
@@ -120,7 +122,7 @@ Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 
 ### Oberfläche
 
-- **Neuer Auftrag:** Textfeld und optional Dateien.
+- **Neuer Auftrag:** Textfeld, Sandbox-Auswahl und optional Dateien.
 - **Jobliste:** Status, Grafana- und Trace-Link pro Job.
 - **Jobdetails:** Live-Transkript, Eingaben, finale Antwort, Ergebnisdateien, Abbruch.
 - **Live-Transkript:** direkt auf der Job-Seite, pro Job ein eigener Stream.
@@ -136,6 +138,10 @@ curl -X POST http://127.0.0.1:8080/api/jobs \
   -F 'instruction=Lies die Datei und fasse sie zusammen.' \
   -F 'files=@text.txt;type=text/plain'
 ```
+
+Das optionale Feld `sandbox` wählt das Runner-Profil, z. B.
+`-F 'sandbox=rea'`. Ohne Angabe gilt das Standard-Profil. Die Profile stehen
+in `NESTLING_RUNNER_PROFILES`; die GUI zeigt sie als Auswahl.
 
 Weitere Endpunkte:
 
@@ -165,8 +171,10 @@ Alle Werte kommen aus Umgebungsvariablen. Die wichtigsten:
 | `NESTLING_MODEL_BASE_URL` | OpenAI-kompatibler Endpunkt (agentgateway) |
 | `NESTLING_MODEL_ID` | Client-Modell-ID; muss zu `AgentgatewayModel.match.model` passen |
 | `NESTLING_MODEL_CREDENTIAL_URI` | Nur für HTTPS-Credential-Injection |
-| `NESTLING_RUNNER_TEMPLATE` | ActorTemplate, aktuell `nestling-runner-actorauth` |
-| `NESTLING_RUNNER_IMAGE` | Gepinntes Runner-Image (Digest) |
+| `NESTLING_RUNNER_TEMPLATE` | Standard-ActorTemplate (Fallback ohne Profile) |
+| `NESTLING_RUNNER_IMAGE` | Standard-Runner-Image (Digest) |
+| `NESTLING_RUNNER_PROFILES` | JSON-Array der wählbaren Sandbox-Profile |
+| `NESTLING_DEFAULT_RUNNER_PROFILE` | Vorauswahl in GUI/API, Default `standard` |
 | `NESTLING_JOB_CONCURRENCY` | Parallele Jobs, Default `2` |
 | `NESTLING_JOB_TIMEOUT_SECONDS` | Laufzeitlimit, Default `900` |
 | `NESTLING_LOKI_URL` | Loki-Push für das Transkript-Archiv; leer deaktiviert |
@@ -251,7 +259,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
 
 </details>
 
-Aktueller Stand: **83 passed** (plus 15 Subtests). Abgedeckt sind unter
+Aktueller Stand: **92 passed** (plus 15 Subtests). Abgedeckt sind unter
 anderem Validierung, Zustandsübergänge, End-to-End mit Fake-Substrate und
 Fake-Goose, Timeout, Abbruch, Cleanup, Egress-Policy, `stream-json`-Parsing,
 Loki-Batching, Deployment-Konsistenz und die UI.
@@ -291,8 +299,10 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   Prometheus 15 Tage, Tempo 14 Tage. Es gibt kein Backup; bei Verlust des
   kind-Nodes ist die Telemetrie weg. Die Jobdaten liegen unabhängig davon in
   PostgreSQL und RustFS.
-- goose ist mit ca. 204 MB im Runner-Image enthalten; der erste Pull ist
-  entsprechend groß.
+- goose ist mit ca. 204 MB im Standard-Runner-Image enthalten; der erste Pull
+  ist entsprechend groß.
+- Das optionale REA-Image ist mehrere GiB groß und braucht einen eigenen
+  WorkerPool mit 2 CPU und 5 GiB pro Worker. Der Standard-Runner bleibt klein.
 - Tool-Calling ist Pflicht; Modelle ohne Function-Calling funktionieren nicht.
 - Internet ist für agentgateway nötig (TLS zum konfigurierten Provider, im
   Beispiel OpenRouter).

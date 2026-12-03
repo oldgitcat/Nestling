@@ -15,6 +15,15 @@
                   placeholder="Was soll der Agent erledigen?"></textarea>
       </div>
       <div class="field">
+        <label for="sandbox">Sandbox</label>
+        <select id="sandbox" name="sandbox">
+          {% for profile in runner_profiles|default([]) %}
+          <option value="{{ profile.id }}" {% if profile.id == default_profile %}selected{% endif %} title="{{ profile.description }}">{{ profile.label }}</option>
+          {% endfor %}
+        </select>
+        <p class="hint">Bestimmt das ActorTemplate und die Werkzeuge im MicroVM-Image.</p>
+      </div>
+      <div class="field">
         <label for="files">Dateien <span class="hint">(optional)</span></label>
         <input id="files" type="file" name="files" multiple>
         <p class="hint">Mehrere Dateien möglich. Uploads werden im isolierten Workspace bereitgestellt.</p>

@@ -1,5 +1,6 @@
 """Central configuration. Every environment-dependent value lives here."""
 
+import json
 import os
 from dataclasses import dataclass, field
 from urllib.parse import ParseResult, urlparse
@@ -12,6 +13,17 @@ def _env(name: str, default: str = "") -> str:
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     return int(raw) if raw not in (None, "") else default
+
+
+@dataclass(frozen=True)
+class RunnerProfile:
+    """A selectable runner image and its Substrate ActorTemplate."""
+
+    id: str
+    label: str
+    template: str
+    image: str
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -57,11 +69,34 @@ class Config:
     cleanup_interval_seconds: int
     job_retention_days: int = 30
     job_concurrency: int = 2
+    runner_profiles: tuple[RunnerProfile, ...] = ()
+    default_runner_profile: str = "standard"
 
     # Browser-facing Grafana link for per-job logs and traces. Empty hides the
     # buttons.
     grafana_url: str = "http://127.0.0.1:3000"
     grafana_logs_dashboard: str = "nestling-logs"
+
+    @property
+    def profiles(self) -> tuple[RunnerProfile, ...]:
+        if self.runner_profiles:
+            return self.runner_profiles
+        return (
+            RunnerProfile(
+                id="standard",
+                label="Standard",
+                template=self.runner_template,
+                image=self.runner_image,
+                description="Allgemeiner Arbeitsbereich mit Python und Goose.",
+            ),
+        )
+
+    def profile(self, profile_id: str) -> RunnerProfile | None:
+        return next((item for item in self.profiles if item.id == profile_id), None)
+
+    @property
+    def default_profile(self) -> RunnerProfile:
+        return self.profile(self.default_runner_profile) or self.profiles[0]
 
     @property
     def _model_url(self) -> ParseResult:
@@ -89,8 +124,39 @@ class Config:
         return self._model_url.scheme == "https"
 
 
+def _runner_profiles() -> tuple[RunnerProfile, ...]:
+    raw = _env("NESTLING_RUNNER_PROFILES")
+    if not raw.strip():
+        return ()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"NESTLING_RUNNER_PROFILES is not valid JSON: {exc}") from exc
+    if not isinstance(payload, list):
+        raise ValueError("NESTLING_RUNNER_PROFILES must be a JSON array")
+    profiles: list[RunnerProfile] = []
+    for index, item in enumerate(payload):
+        if not isinstance(item, dict):
+            raise ValueError(f"NESTLING_RUNNER_PROFILES[{index}] must be an object")
+        values = {
+            key: str(item.get(key, "")).strip()
+            for key in ("id", "label", "template", "image", "description")
+        }
+        missing = [key for key in ("id", "label", "template", "image") if not values[key]]
+        if missing:
+            raise ValueError(
+                f"NESTLING_RUNNER_PROFILES[{index}] is missing {', '.join(missing)}"
+            )
+        profiles.append(RunnerProfile(**values))
+    return tuple(profiles)
+
+
 def load_config() -> Config:
     postgres = _env("NESTLING_POSTGRES_URL")
+    profiles = _runner_profiles()
+    default_profile = _env("NESTLING_DEFAULT_RUNNER_PROFILE") or (
+        profiles[0].id if profiles else "standard"
+    )
     cfg = Config(
         postgres_url=postgres,
         dbos_system_database_url=_env("NESTLING_DBOS_SYSTEM_DATABASE_URL", postgres),
@@ -119,6 +185,8 @@ def load_config() -> Config:
         cleanup_interval_seconds=_env_int("NESTLING_CLEANUP_INTERVAL_SECONDS", 60),
         job_retention_days=_env_int("NESTLING_JOB_RETENTION_DAYS", 30),
         job_concurrency=_env_int("NESTLING_JOB_CONCURRENCY", 2),
+        runner_profiles=profiles,
+        default_runner_profile=default_profile,
         grafana_url=_env("NESTLING_GRAFANA_URL", "http://127.0.0.1:3000"),
         grafana_logs_dashboard=_env("NESTLING_GRAFANA_LOGS_DASHBOARD", "nestling-logs"),
     )
@@ -144,10 +212,19 @@ def _validate(cfg: Config) -> None:
             raise ValueError(f"{name} must be positive")
     if cfg.max_input_file_bytes > cfg.max_input_total_bytes:
         raise ValueError("per-file limit must not exceed the total input limit")
-    if not cfg.runner_template:
-        raise ValueError("NESTLING_RUNNER_TEMPLATE is required")
-    if not cfg.runner_image:
-        raise ValueError("NESTLING_RUNNER_IMAGE is required")
+    profiles = cfg.profiles
+    if not profiles:
+        raise ValueError("at least one runner profile is required")
+    ids = [item.id for item in profiles]
+    if len(ids) != len(set(ids)):
+        raise ValueError("runner profile ids must be unique")
+    for item in profiles:
+        if not item.template or not item.image:
+            raise ValueError(f"runner profile {item.id!r} needs template and image")
+    if cfg.default_runner_profile not in ids:
+        raise ValueError(
+            f"NESTLING_DEFAULT_RUNNER_PROFILE {cfg.default_runner_profile!r} is not a configured profile"
+        )
     if not cfg.model_id:
         raise ValueError("NESTLING_MODEL_ID is required")
     cfg.model_host  # validates the URL scheme early

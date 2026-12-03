@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     runtime_ref       text,
     model_id          text NOT NULL,
     runner_image      text NOT NULL,
+    runner_template   text NOT NULL DEFAULT '',
+    sandbox           text NOT NULL DEFAULT 'standard',
     final_answer      text,
     error             text,
     error_code        text,
@@ -66,6 +68,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     media_type     text NOT NULL,
     created_at     timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS runner_template text NOT NULL DEFAULT '';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS sandbox text NOT NULL DEFAULT 'standard';
 
 CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs (status);
 CREATE INDEX IF NOT EXISTS artifacts_job_idx ON artifacts (job_id, kind);
@@ -134,16 +139,31 @@ class Store:
         runner_image: str,
         workflow_id: str,
         job_id: uuid.UUID | None = None,
+        runner_template: str = "",
+        sandbox: str = "standard",
     ) -> dict[str, Any]:
         job_id = job_id or uuid.uuid4()
         with self.connect() as conn:
             row = conn.execute(
                 """
-                INSERT INTO jobs (id, instruction, status, timeout_seconds, model_id, runner_image, workflow_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO jobs (
+                    id, instruction, status, timeout_seconds, model_id,
+                    runner_image, runner_template, sandbox, workflow_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING *
                 """,
-                (job_id, instruction, QUEUED, timeout_seconds, model_id, runner_image, workflow_id),
+                (
+                    job_id,
+                    instruction,
+                    QUEUED,
+                    timeout_seconds,
+                    model_id,
+                    runner_image,
+                    runner_template,
+                    sandbox,
+                    workflow_id,
+                ),
             ).fetchone()
         return row
 

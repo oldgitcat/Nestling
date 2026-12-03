@@ -31,7 +31,7 @@ requires_pg = pytest.mark.skipif(not PG_URL, reason="NESTLING_TEST_POSTGRES_URL 
 
 @pytest.fixture(scope="session")
 def config():
-    from nestling.config import Config
+    from nestling.config import Config, RunnerProfile
 
     return Config(
         postgres_url=PG_URL or "postgresql://unused",
@@ -60,6 +60,23 @@ def config():
         max_output_file_bytes=20 * 1024 * 1024,
         cleanup_interval_seconds=3600,
         job_concurrency=1,
+        runner_profiles=(
+            RunnerProfile(
+                id="standard",
+                label="Standard",
+                template="nestling-runner",
+                image="test@sha256:0000",
+                description="Standard sandbox",
+            ),
+            RunnerProfile(
+                id="rea",
+                label="Reverse Engineering (REA)",
+                template="nestling-runner-rea",
+                image="rea@sha256:1111",
+                description="REA sandbox",
+            ),
+        ),
+        default_runner_profile="standard",
     )
 
 

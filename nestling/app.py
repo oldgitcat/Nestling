@@ -75,7 +75,7 @@ def build_services(config: Config, adapter: SubstrateAdapter | None = None) -> S
         adapter = KubectlAteAdapter(
             kubectl_ate=config.kubectl_ate,
             atespace=config.atespace,
-            template=config.runner_template,
+            template=config.default_profile.template,
             model_host=config.model_host,
             model_port=config.model_port,
             model_tls=config.model_tls,
@@ -254,16 +254,27 @@ def create_app(services: Services | None = None) -> FastAPI:
             collected.append(PendingUpload(original, media_type, upload.file, size))
         return collected
 
-    def create_job(instruction: str, uploads: list[PendingUpload]) -> dict:
+    def resolve_profile(profile_id: str):
+        profile = config.profile(profile_id) if profile_id else config.default_profile
+        if profile is None:
+            raise HTTPException(status_code=400, detail="unknown sandbox")
+        return profile
+
+    def create_job(
+        instruction: str, uploads: list[PendingUpload], sandbox: str = ""
+    ) -> dict:
         instruction = (instruction or "").strip()
         if not instruction:
             raise HTTPException(status_code=400, detail="instruction must not be empty")
+        profile = resolve_profile(sandbox)
         job_id = uuid.uuid4()
         job = svc.store.create_job(
             instruction=instruction,
             timeout_seconds=config.job_timeout_seconds,
             model_id=config.model_id,
-            runner_image=config.runner_image,
+            runner_image=profile.image,
+            runner_template=profile.template,
+            sandbox=profile.id,
             workflow_id=workflow.workflow_id_for(str(job_id)),
             job_id=job_id,
         )
@@ -338,6 +349,8 @@ def create_app(services: Services | None = None) -> FastAPI:
             jobs=jobs,
             logs_url_for=job_logs_url,
             trace_url_for=job_trace_url,
+            runner_profiles=config.profiles,
+            default_profile=config.default_profile.id,
             q=q,
             status=status,
             limit=limit,
@@ -350,20 +363,23 @@ def create_app(services: Services | None = None) -> FastAPI:
     @app.post("/jobs")
     async def create_job_form(
         instruction: str = Form(default=""),
+        sandbox: str = Form(default=""),
         files: list[UploadFile] = File(default=[]),
     ):
         uploads = await read_uploads([f for f in files if f.filename])
-        job = await asyncio.to_thread(create_job, instruction, uploads)
+        job = await asyncio.to_thread(create_job, instruction, uploads, sandbox)
         return RedirectResponse(url=f"/jobs/{job['id']}", status_code=303)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_detail(request: Request, job_id: str):
         job = job_or_404(job_id)
         artifacts = svc.store.list_artifacts(job["id"])
+        profile = config.profile(job.get("sandbox", "")) or config.default_profile
         return render(
             request,
             "job.html",
             job=job,
+            sandbox_label=profile.label,
             inputs=[a for a in artifacts if a["kind"] == "input"],
             outputs=[a for a in artifacts if a["kind"] == "output"],
             terminal=job["status"] in jobs.TERMINAL,
@@ -401,10 +417,11 @@ def create_app(services: Services | None = None) -> FastAPI:
     @app.post("/api/jobs")
     async def api_create(
         instruction: str = Form(default=""),
+        sandbox: str = Form(default=""),
         files: list[UploadFile] = File(default=[]),
     ):
         uploads = await read_uploads([f for f in files if f.filename])
-        job = await asyncio.to_thread(create_job, instruction, uploads)
+        job = await asyncio.to_thread(create_job, instruction, uploads, sandbox)
         return JSONResponse(_public(job), status_code=201)
 
     @app.get("/api/jobs/{job_id}")
@@ -492,6 +509,7 @@ def _public(job: dict) -> dict:
         "ended_at": _iso(job["ended_at"]),
         "timeout_seconds": job["timeout_seconds"],
         "model_id": job["model_id"],
+        "sandbox": job.get("sandbox", "standard"),
         "runner_image": job["runner_image"],
         "runtime_ref": job["runtime_ref"],
         "trace_id": telemetry.trace_ids(str(job["id"]))[0],

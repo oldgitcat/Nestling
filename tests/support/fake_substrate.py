@@ -29,13 +29,15 @@ class FakeSubstrate:
         self._procs: dict[str, tuple[subprocess.Popen, int]] = {}
         self._workspaces: dict[str, str] = {}
         self.created: list[str] = []
+        self.templates: list[str] = []
         self._lock = threading.RLock()
 
     def _port(self, actor: str) -> int:
         return self._procs[actor][1]
 
-    def create_actor(self, actor: str) -> None:
+    def create_actor(self, actor: str, template: str | None = None) -> None:
         with self._lock:
+            self.templates.append(template or "")
             self._create_actor_locked(actor)
 
     def _create_actor_locked(self, actor: str) -> None:

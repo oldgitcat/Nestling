@@ -4,12 +4,18 @@ Diese Dateien werden nicht mit `kubectl apply` angewendet:
 
 ```sh
 kubectl apply -f 10-worker-pool.yaml
+kubectl apply -f 11-worker-pool-rea.yaml
 kubectl ate create actor-template -f 20-runner-template.yaml
+kubectl ate create actor-template -f 20-runner-template.rea.yaml
 kubectl ate get actor-template -a nestling
 ```
 
-- `20-runner-template.yaml` ist das aktuelle Template. Es muss einen
-  **GOLDEN TAG** bekommen, bevor neue Jobs es verwenden.
+- `20-runner-template.yaml` ist das Standard-Template.
+- `20-runner-template.rea.yaml` ist das optionale REA-Template. Es erwartet
+  das Image aus `make runner-rea-image` und einen eigenen WorkerPool
+  (`11-worker-pool-rea.yaml`), weil die REA-Werkzeuge mehr Speicher brauchen.
+- Beide Templates müssen einen **GOLDEN TAG** bekommen, bevor neue Jobs sie
+  verwenden.
 - `20-runner-template.previous.yaml` ist nur für einen Rückwechsel gedacht.
   Das vorherige Template sendet den `X-Nestling-Actor`-Platzhalter nicht; unter
   der `Strict`-JWT-Policy bekommt es `401`. Der Betrieb bleibt `Strict`; ein

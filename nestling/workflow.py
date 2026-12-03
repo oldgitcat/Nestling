@@ -212,9 +212,10 @@ def _relay_logs(runner: RunnerClient, job_id: str, offsets: dict[str, int]) -> N
 @DBOS.step()
 def _step_create_actor(job_id: str) -> str:
     svc = services()
-    _raise_if_cancelled(job_id)
+    job = _raise_if_cancelled(job_id)
     actor = actor_name_for(job_id)
-    svc.adapter.create_actor(actor)
+    template = job.get("runner_template") or svc.config.default_profile.template
+    svc.adapter.create_actor(actor, template=template)
     svc.store.set_runtime_ref(job_id, actor)
     svc.adapter.apply_egress_policy(actor)
     return actor

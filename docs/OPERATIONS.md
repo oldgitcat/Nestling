@@ -77,8 +77,11 @@ Ingress, keine Anmeldung und keine Mandantentrennung.
 
 ## Images bauen
 
-Kurzweg: `make images` baut und pusht App und Runner und zeigt die Digests.
-Die folgenden Befehle sind die manuelle Variante.
+Kurzweg: `make images` baut und pusht App und Standard-Runner und zeigt die
+Digests. Das optionale REA-Image baut `make runner-rea-image`; es setzt ein
+Docker-erreichbares Basis-Image voraus (`REA_BASE_IMAGE`, Default
+`localhost/gaensestall-rea-job:latest`). Die folgenden Befehle sind die
+manuelle Variante.
 
 ```sh
 # Runner (im Sandbox). goose wird beim Build aus dem offiziellen Release geholt.
@@ -98,11 +101,43 @@ docker inspect --format='{{index .RepoDigests 0}}' localhost:5001/nestling-app:d
 ```
 
 App und ActorTemplate referenzieren **per Digest gepinnte** Images. Für einen
-neuen Runner-Digest einen neuen Template-Namen in `deploy/substrate/20-runner-template.yaml`
-und in `NESTLING_RUNNER_TEMPLATE` eintragen. Erst umschalten, wenn das neue
+neuen Runner-Digest einen neuen Template-Namen in
+`deploy/substrate/20-runner-template.yaml` und im passenden
+`NESTLING_RUNNER_PROFILES`-Eintrag eintragen. Erst umschalten, wenn das neue
 Template einen Golden Tag hat. Das vorherige Template liegt in
-`deploy/substrate/20-runner-template.previous.yaml` und kann für einen Rückwechsel
-genutzt werden.
+`deploy/substrate/20-runner-template.previous.yaml` und kann für einen
+Rückwechsel genutzt werden.
+
+### Sandbox-Profile
+
+`NESTLING_RUNNER_PROFILES` ist ein JSON-Array. Jeder Eintrag hat `id`, `label`,
+`description`, `template` und `image`. Die App zeigt alle Profile in der GUI
+als Sandbox-Auswahl; die API nimmt dasselbe Feld als `sandbox` an.
+`NESTLING_DEFAULT_RUNNER_PROFILE` bestimmt die Vorauswahl. Ohne
+`NESTLING_RUNNER_PROFILES` gilt weiterhin der einzelne Runner aus
+`NESTLING_RUNNER_TEMPLATE`/`NESTLING_RUNNER_IMAGE`.
+
+```json
+[
+  {
+    "id": "standard",
+    "label": "Standard",
+    "description": "Python, Goose und allgemeine Unix-Werkzeuge.",
+    "template": "nestling-runner-actorauth",
+    "image": "localhost:5001/nestling-runner@sha256:..."
+  },
+  {
+    "id": "rea",
+    "label": "Reverse Engineering (REA)",
+    "description": "REA, Ghidra, JADX, Frida, apktool, gdb, ...",
+    "template": "nestling-runner-rea",
+    "image": "localhost:5001/nestling-runner-rea@sha256:..."
+  }
+]
+```
+
+Das REA-Profil nutzt einen separaten WorkerPool (`11-worker-pool-rea.yaml`),
+weil der Actor 2 CPU und 4 GiB bekommt; der Worker hat 5 GiB, damit der Actor hineinpasst. Der Standard-Pool bleibt unverändert.
 
 ```sh
 kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
@@ -112,12 +147,34 @@ kubectl ate get actor-template -a nestling
 Der ActorTemplate verlangt ein **per Digest gepinntes** Image
 (Substrate lehnt Tags ab, weil ein Image-Wechsel Snapshots invalidiert).
 
+### REA-Runner (optional)
+
+Das REA-Image erweitert den Standard-Runner um REA, Ghidra, JADX, Frida,
+apktool, gdb, strace, YARA und weitere Reverse-Engineering-Werkzeuge. Es ist
+deutlich größer (mehrere GiB) und braucht einen eigenen WorkerPool mit mehr
+Speicher:
+
+```sh
+make runner-rea-image TAG=dev
+# -> Digest in deploy/substrate/20-runner-template.rea.yaml und
+#    NESTLING_RUNNER_PROFILES in deploy/core/42-configmap.yaml eintragen
+
+kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml
+kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
+kubectl ate get actor-template -a nestling
+```
+
+Beide Templates müssen einen **GOLDEN TAG** haben, bevor die GUI sie anbietet.
+
 ## Substrate-Ressourcen
 
 ```sh
-kubectl apply -f deploy/core/00-namespace.yaml -f deploy/substrate/10-worker-pool.yaml
+kubectl apply -f deploy/core/00-namespace.yaml
+kubectl apply -f deploy/substrate/10-worker-pool.yaml
+kubectl apply -f deploy/substrate/11-worker-pool-rea.yaml
 kubectl ate create atespace nestling
 kubectl ate create actor-template -f deploy/substrate/20-runner-template.yaml
+kubectl ate create actor-template -f deploy/substrate/20-runner-template.rea.yaml
 kubectl ate get actor-template -a nestling   # GOLDEN TAG muss erscheinen
 ```
 
@@ -536,6 +593,11 @@ API:
 curl -X POST http://127.0.0.1:8080/api/jobs \
   -F 'instruction=Lies die Textdatei, fasse sie zusammen und speichere summary.txt.' \
   -F 'files=@text.txt;type=text/plain'
+# Optional ein anderes Sandbox-Profil:
+curl -X POST http://127.0.0.1:8080/api/jobs \
+  -F 'instruction=Analysiere die Binärdatei.' \
+  -F 'sandbox=rea' \
+  -F 'files=@sample.bin;type=application/octet-stream'
 curl http://127.0.0.1:8080/api/jobs/<id>
 curl -OJ http://127.0.0.1:8080/api/jobs/<id>/artifacts/<artifact-id>
 ```
@@ -670,7 +732,7 @@ NESTLING_TEST_POSTGRES_URL=postgresql://nestling:nestling@127.0.0.1:55432/nestli
   .venv/bin/pytest -q
 ```
 
-Ergebnis (letzter Lauf): **83 passed** (plus 15 Subtests). Abgedeckt:
+Ergebnis (letzter Lauf): **92 passed** (plus 15 Subtests). Abgedeckt:
 Validierung, Limits, Zustandsübergänge, End-to-End mit Fake-Adapter,
 Modellfehler ohne Retry, Timeout, Abbruch in der Queue, Idempotenz beim
 erneuten Einreihen, UI-Escaping, die Egress-Regel-Erzeugung für `http`

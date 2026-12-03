@@ -112,7 +112,8 @@ eigenen Build/Spiegel verwenden.
 | Zweck | Image |
 |---|---|
 | App | `localhost:5001/nestling-app@sha256:d3c63ce…` |
-| Runner | `localhost:5001/nestling-runner@sha256:fba3b721…` |
+| Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
+| Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
 | Postgres | `postgres:17-alpine` |
 | RustFS | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
@@ -554,10 +555,12 @@ sed -i "s#localhost:5001/nestling-app@sha256:[0-9a-f]*#$REGISTRY/nestling/nestli
 sed -i "s#localhost:5001/nestling-runner@sha256:[0-9a-f]*#$REGISTRY/nestling/nestling-runner@sha256:<RUNNER_DIGEST>#" \
   deploy/core/42-configmap.yaml deploy/substrate/20-runner-template.yaml \
   deploy/substrate/20-runner-template.previous.yaml
+sed -i "s#localhost:5001/nestling-runner-rea@sha256:[0-9a-f]*#$REGISTRY/nestling/nestling-runner-rea@sha256:<REA_RUNNER_DIGEST>#" \
+  deploy/core/42-configmap.yaml deploy/substrate/20-runner-template.rea.yaml
 
-# WorkerPool
+# WorkerPools
 sed -i "s#localhost:5001/ateworker-microvm:latest#$REGISTRY/substrate/ateworker-microvm@sha256:<WORKER_DIGEST>#" \
-  deploy/substrate/10-worker-pool.yaml
+  deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
 sed -i "s#postgres:17-alpine#$REGISTRY/library/postgres:17-alpine#" \
@@ -866,9 +869,13 @@ kubectl -n nestling create secret generic nestling-secrets \
 
 ```sh
 kubectl apply -f "$NESTLING/deploy/substrate/10-worker-pool.yaml"
+# Optional: REA-Sandbox
+kubectl apply -f "$NESTLING/deploy/substrate/11-worker-pool-rea.yaml"
 kubectl ate create atespace nestling
 kubectl ate create actor-template \
   -f "$NESTLING/deploy/substrate/20-runner-template.yaml"
+kubectl ate create actor-template \
+  -f "$NESTLING/deploy/substrate/20-runner-template.rea.yaml"
 kubectl ate get actor-template -a nestling   # GOLDEN TAG abwarten
 ```
 
