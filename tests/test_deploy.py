@@ -329,16 +329,12 @@ def test_install_document_registers_the_bao_provider():
     assert bao["address"] == "bao-credprovider.ate-system.svc:50051"
 
 
-def test_configmap_rea_egress_names_a_bao_credential():
+def test_configmap_profiles_carry_no_egress_by_default():
+    # The committed configuration is target-neutral: a profile gains an
+    # egress list only when an operator adds one (see DEPLOYMENT.md).
     config = _load(ROOT / "deploy/core/42-configmap.yaml")["data"]
-    profiles = {
-        item["id"]: item
-        for item in json.loads(config["NESTLING_RUNNER_PROFILES"])
-    }
-    rea = profiles["rea"]
-    assert rea["egress"][0]["credentialUri"].startswith("ate-secret://bao/kv/")
-    # The standard profile stays exactly as before: model egress only.
-    assert "egress" not in profiles["standard"]
+    for item in json.loads(config["NESTLING_RUNNER_PROFILES"]):
+        assert "egress" not in item
 
 
 def test_rustfs_iam_job_provisions_bucket_user_and_policy():

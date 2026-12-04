@@ -247,9 +247,27 @@ Profile können Jobs Credentials für externe Services mitgeben, ohne dass
 die Sandbox sie je sieht: die Job-Egress-Policy nennt einen
 `ate-secret://bao/...`-Pfad, das Egress-Gateway holt den Wert über
 `bao-credprovider` aus OpenBao und setzt ihn in den Header, den der Runner
-als Platzhalter gesendet hat. Das Beispiel in `deploy/core/42-configmap.yaml`
-(REA-Profil, `gitlab.com`) zeigt die Form; jedes Ziel und jeder Pfad ist
-möglich (Harbor, Nexus, …), mehrere Einträge pro Profil erlaubt.
+als Platzhalter gesendet hat. Die committete Konfiguration enthält bewusst
+**kein** Ziel – jedes Profil bekommt seine `egress`-Einträge erst, wenn du
+sie brauchst. So sieht die Form aus (Beliebig viele Ziele pro Profil,
+jeder kv-Pfad, z. B. GitLab, Harbor, Nexus, …):
+
+```json
+{
+  "id": "rea",
+  "label": "Reverse Engineering (REA)",
+  "template": "nestling-runner-rea",
+  "image": "…@sha256:…",
+  "egress": [
+    {
+      "hostnames": ["gitlab.com"],
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "credentialUri": "ate-secret://bao/kv/gitlab/ci-token/token"
+    }
+  ]
+}
+```
 
 ```sh
 # 1. OpenBao: persistent (Raft auf PVC), Sidecar unsealt nach Restarts.

@@ -31,15 +31,7 @@ data:
         "label": "Reverse Engineering (REA)",
         "description": "REA, Ghidra, JADX, Frida, apktool, gdb und weitere RE-Werkzeuge.",
         "template": "nestling-runner-rea",
-        "image": "localhost:5001/nestling-runner-rea@sha256:5b68d61b4b994cb7873a2d6829be1d7a88452a4e200e06c8e29fd793cd482753",
-        "egress": [
-          {
-            "hostnames": ["gitlab.com"],
-            "header": "Authorization",
-            "prefix": "Bearer ",
-            "credentialUri": "ate-secret://bao/kv/gitlab/ci-token/token"
-          }
-        ]
+        "image": "localhost:5001/nestling-runner-rea@sha256:5b68d61b4b994cb7873a2d6829be1d7a88452a4e200e06c8e29fd793cd482753"
       }
     ]
   NESTLING_DEFAULT_RUNNER_PROFILE: "standard"

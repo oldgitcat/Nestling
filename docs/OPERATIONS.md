@@ -324,7 +324,9 @@ Sandbox sieht das Credential nie.
   Secret-Update + Rollout-Restart.
 - **Profile konfigurieren:** `NESTLING_RUNNER_PROFILES` trägt pro Eintrag
   eine `egress`-Liste (`hostnames`, `header`, `prefix`, `credentialUri`);
-  das REA-Beispiel in `deploy/core/42-configmap.yaml` zeigt die Form. Bei
+  die committete Konfiguration enthält bewusst kein Ziel, die Form zeigt
+  [DEPLOYMENT.md](../DEPLOYMENT.md#optional-openbao-credential-injection).
+  Bei
   Registry-Flows (Harbor, Nexus) alle beteiligten Hostnamen (Registry +
   Token-Realm) in ein Feld-Objekt aufnehmen.
 - **Root-Token:** nur Bootstrap; nach dem Setup revokierbar
