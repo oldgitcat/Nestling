@@ -98,9 +98,12 @@ spec:
               command: ["bao", "status"]
             periodSeconds: 5
             failureThreshold: 12
+          # The API answering is enough for liveness: a sealed (or freshly
+          # restarted, not yet unsealed) server stays alive instead of being
+          # restarted while the sidecar unseals it.
           livenessProbe:
-            exec:
-              command: ["bao", "status"]
+            tcpSocket:
+              port: api
             periodSeconds: 10
             failureThreshold: 6
           volumeMounts:

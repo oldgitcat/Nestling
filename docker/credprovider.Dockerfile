@@ -1,7 +1,8 @@
 # bao-credprovider: the Agent Substrate credential provider backed by OpenBao.
-# Build and push like the app and runner images:
+# Build and push like the app and runner images (build context is the repo
+# root, the same as docker/app.Dockerfile):
 #
-#   docker build -f docker/credprovider.Dockerfile -t localhost:5001/bao-credprovider:dev bao-credprovider/
+#   docker build -f docker/credprovider.Dockerfile -t localhost:5001/bao-credprovider:dev .
 #   docker push localhost:5001/bao-credprovider:dev
 #
 # Pin the digest in deploy/bao/20-credprovider.yaml afterwards.

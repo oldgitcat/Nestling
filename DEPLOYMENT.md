@@ -280,6 +280,11 @@ INIT=$(kubectl -n bao-system exec deploy/bao -c bao -- \
 echo "$INIT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("unseal:", d["unseal_keys_b64"][0]); print("root:", d["root_token"])'
 kubectl -n bao-system create secret generic bao-unseal --from-literal=key=<UNSEAL_KEY>
 kubectl -n bao-system create secret generic bao-root --from-literal=token=<ROOT_TOKEN>
+# bao-root ist die Ablage für die spätere Administration (Token setzen,
+# rotieren, revokieren — holen via
+#   kubectl -n bao-system get secret bao-root -o jsonpath='{.data.token}' | base64 -d
+# ); kein laufender Prozess liest es. Wer den Root-Token ganz loswerden
+# will, löscht das Secret und revokiert den Token.
 kubectl -n bao-system rollout restart deployment/bao
 kubectl -n bao-system rollout status deployment/bao   # jetzt Ready
 
@@ -315,7 +320,7 @@ kubectl -n bao-system exec deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
 
 Der Root-Token ist nur Bootstrap-Material; er kann danach revokiert
 werden. Details zum Betrieb (Restart-Verhalten, Rotation, Upgrade-Pfade)
-stehen in der [Betriebsanleitung](docs/OPERATIONS.md#openbao).
+stehen in der [Betriebsanleitung](docs/OPERATIONS.md#openbao-credential-injection).
 
 ## Tests und Lint
 

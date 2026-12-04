@@ -201,9 +201,16 @@ def test_runner_profile_egress_is_parsed_and_validated():
     for bad in (
         {"hostnames": [], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a/b"},
         {"hostnames": ["git lab.com"], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a/b"},
+        # A bare string would iterate into single-character hostnames.
+        {"hostnames": "gitlab.com", "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a/b"},
         {"hostnames": ["gitlab.com"], "header": "", "credentialUri": "ate-secret://bao/kv/a/b"},
+        # YAML-special values must fail here, not truncate the policy later.
+        {"hostnames": ["gitlab.com"], "header": "Authorization #x", "credentialUri": "ate-secret://bao/kv/a/b"},
+        {"hostnames": ["gitlab.com"], "header": "Bad\nHeader", "credentialUri": "ate-secret://bao/kv/a/b"},
         {"hostnames": ["gitlab.com"], "header": "Authorization", "prefix": "it's"},
         {"hostnames": ["gitlab.com"], "header": "Authorization", "credentialUri": "k8s-secret://x"},
+        {"hostnames": ["gitlab.com"], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a b"},
+        {"hostnames": ["gitlab.com"], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a#b"},
     ):
         payload[0]["egress"] = [bad]
         os.environ["NESTLING_RUNNER_PROFILES"] = json.dumps(payload)

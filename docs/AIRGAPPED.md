@@ -111,9 +111,10 @@ eigenen Build/Spiegel verwenden.
 
 | Zweck | Image |
 |---|---|
-| App | `localhost:5001/nestling-app@sha256:cdc4e7bd…` |
+| App | `localhost:5001/nestling-app@sha256:4affe304…` |
 | Runner (Standard) | `localhost:5001/nestling-runner@sha256:fba3b721…` |
 | Runner (REA, optional) | `localhost:5001/nestling-runner-rea@sha256:…` (mehrere GiB) |
+| bao-credprovider | `localhost:5001/bao-credprovider@sha256:…` (selbst gebaut) |
 | Grafana LGTM | `grafana/otel-lgtm:0.41.2@sha256:79dbbe04…` |
 
 ### Agentgateway
@@ -582,6 +583,8 @@ sed -i "s#ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:[0-9a-f]*#$
   deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
+sed -i "s#localhost:5001/bao-credprovider@sha256:[0-9a-f]*#$REGISTRY/nestling/bao-credprovider@sha256:<CREDPROVIDER_DIGEST>#" \
+  deploy/bao/20-credprovider.yaml
 sed -i "s#postgres:18@sha256:[0-9a-f]*#$REGISTRY/library/postgres:18@sha256:<POSTGRES_DIGEST>#g" \
   deploy/infra/00-postgres.yaml
 sed -i "s#rustfs/rc:v0.1.38@sha256:[0-9a-f]*#$REGISTRY/rustfs/rc:v0.1.38@sha256:<RC_DIGEST>#" \

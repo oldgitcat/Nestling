@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from urllib.parse import ParseResult, urlparse
 
@@ -155,8 +156,11 @@ def _egress_rules(index: int, item: dict) -> tuple[EgressRule, ...]:
         where = f"NESTLING_RUNNER_PROFILES[{index}].egress[{entry_index}]"
         if not isinstance(entry, dict):
             raise ValueError(f"{where} must be an object")
+        raw_hostnames = entry.get("hostnames", [])
+        if not isinstance(raw_hostnames, list):
+            raise ValueError(f"{where} hostnames must be a JSON array of names")
         hostnames = tuple(
-            str(host).strip().lower() for host in entry.get("hostnames", []) if str(host).strip()
+            str(host).strip().lower() for host in raw_hostnames if str(host).strip()
         )
         header = str(entry.get("header", "")).strip()
         prefix = str(entry.get("prefix", ""))
@@ -166,12 +170,15 @@ def _egress_rules(index: int, item: dict) -> tuple[EgressRule, ...]:
         for host in hostnames:
             if any(char in host for char in "/: "):
                 raise ValueError(f"{where} hostname {host!r} must be a bare DNS name")
-        if not header:
-            raise ValueError(f"{where} needs a header")
+        # Strict shapes: these values land verbatim in the rendered YAML
+        # policy, so anything YAML-special (quotes, #, newlines, spaces)
+        # must fail here rather than truncate or break the policy later.
+        if not re.fullmatch(r"[A-Za-z0-9-]+", header):
+            raise ValueError(f"{where} header must be a plain HTTP header name")
         if "'" in prefix or "\n" in prefix:
             raise ValueError(f"{where} prefix must not contain quotes or newlines")
-        if not credential_uri.startswith("ate-secret://"):
-            raise ValueError(f"{where} credentialUri must be an ate-secret:// URI")
+        if not re.fullmatch(r"ate-secret://[A-Za-z0-9._/-]+", credential_uri):
+            raise ValueError(f"{where} credentialUri must be a plain ate-secret:// URI")
         rules.append(
             EgressRule(
                 hostnames=hostnames,
