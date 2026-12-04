@@ -15,7 +15,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Sequence
 
+from nestling.config import EgressRule
 from nestling.process import free_port, terminate
 from nestling.substrate import RunnerEndpoint
 
@@ -84,7 +86,7 @@ class FakeSubstrate:
         self._procs[actor] = (proc, port)
         self._workspaces[actor] = workspace
 
-    def apply_egress_policy(self, actor: str) -> None:
+    def apply_egress_policy(self, actor: str, egress: Sequence[EgressRule] = ()) -> None:
         return None
 
     def open_proxy(self, actor: str) -> RunnerEndpoint:

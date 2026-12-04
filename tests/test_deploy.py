@@ -272,6 +272,75 @@ def test_egress_example_matches_adapter_constants():
     assert f"- {ACTOR_JWT_AUDIENCE}" in tracing
 
 
+def test_openbao_is_persistent_and_self_unsealing():
+    documents = _load_all(ROOT / "deploy/bao/00-openbao.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    containers = {
+        item["name"]: item for item in deployment["spec"]["template"]["spec"]["containers"]
+    }
+    assert set(containers) == {"bao", "unseal"}
+    for container in containers.values():
+        assert "@sha256:" in container["image"]
+
+    # The unseal key is optional at first boot (bootstrap order) and comes
+    # from a Secret afterwards, never from the manifest.
+    key_ref = containers["unseal"]["env"][1]["valueFrom"]["secretKeyRef"]
+    assert key_ref == {"name": "bao-unseal", "key": "key", "optional": True}
+
+    # Raft on the PVC keeps secrets across restarts.
+    pvc = next(doc for doc in documents if doc.get("kind") == "PersistentVolumeClaim")
+    assert pvc["spec"]["accessModes"] == ["ReadWriteOnce"]
+
+
+def test_openbao_netpol_admits_only_the_credprovider():
+    documents = _load_all(ROOT / "deploy/bao/00-openbao.yaml")
+    netpol = next(doc for doc in documents if doc.get("kind") == "NetworkPolicy")
+    sources = netpol["spec"]["ingress"][0]["from"]
+    assert sources == [
+        {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ate-system"}},
+            "podSelector": {"matchLabels": {"app": "bao-credprovider"}},
+        }
+    ]
+
+
+def test_bao_credprovider_scopes_to_atespace_and_netpol():
+    documents = _load_all(ROOT / "deploy/bao/20-credprovider.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item for item in container["env"]}
+
+    assert "@sha256:" in container["image"]
+    assert env["BAO_ADDR"]["value"] == "http://bao.bao-system.svc:8200"
+    assert env["BAO_ALLOWED_ATESPACE"]["value"] == "nestling"
+    assert env["BAO_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "bao-credprovider-token"
+
+    netpol = next(doc for doc in documents if doc.get("kind") == "NetworkPolicy")
+    source = netpol["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]
+    assert source == {"app": "atenet-egress"}
+
+
+def test_install_document_registers_the_bao_provider():
+    install = _load(ROOT / "deploy/substrate/install/substrate-install.yaml")
+    providers = json.loads(install["atenet"]["egress"]["credentialProvider"])
+    names = {item["name"] for item in providers}
+    assert names == {"k8s.io", "bao"}
+    bao = next(item for item in providers if item["name"] == "bao")
+    assert bao["address"] == "bao-credprovider.ate-system.svc:50051"
+
+
+def test_configmap_rea_egress_names_a_bao_credential():
+    config = _load(ROOT / "deploy/core/42-configmap.yaml")["data"]
+    profiles = {
+        item["id"]: item
+        for item in json.loads(config["NESTLING_RUNNER_PROFILES"])
+    }
+    rea = profiles["rea"]
+    assert rea["egress"][0]["credentialUri"].startswith("ate-secret://bao/kv/")
+    # The standard profile stays exactly as before: model egress only.
+    assert "egress" not in profiles["standard"]
+
+
 def test_rustfs_iam_job_provisions_bucket_user_and_policy():
     documents = _load_all(ROOT / "deploy/substrate/42-rustfs-iam.yaml")
     job = next(doc for doc in documents if doc.get("kind") == "Job")

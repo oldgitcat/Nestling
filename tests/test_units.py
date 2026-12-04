@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from nestling import config
 from nestling.config import Config, RunnerProfile, _validate
 from nestling.db import can_transition
 from nestling.substrate import KubectlAteAdapter
@@ -124,6 +125,90 @@ def test_egress_policy_injects_credential_over_https():
     assert "replaceHeaders" in policy
     assert "ate-secret://k8s.io/default/nestling/openrouter-api-key/api-key" in policy
     adapter.close()
+
+
+def test_egress_policy_keeps_http_rule_with_profile_egress():
+    from nestling.config import EgressRule
+
+    adapter = KubectlAteAdapter(
+        kubectl_ate="kubectl-ate",
+        atespace="nestling",
+        template="t",
+        model_host="gateway.example",
+        model_port=80,
+        model_tls=False,
+    )
+    egress = (
+        EgressRule(
+            hostnames=("gitlab.com", "api.github.com"),
+            header="Authorization",
+            prefix="Bearer ",
+            credential_uri="ate-secret://bao/kv/gitlab/ci-token/token",
+        ),
+    )
+    policy = adapter._egress_policy(egress)
+    # The model rule stays exactly as without egress entries.
+    assert "- http:" in policy
+    assert "actorJwt" in policy
+    # The profile rule renders after it, with every hostname and the URI.
+    assert policy.count("- https:") == 1
+    assert "- gitlab.com" in policy
+    assert "- api.github.com" in policy
+    assert "header: Authorization" in policy
+    assert "prefix: 'Bearer '" in policy
+    assert "ate-secret://bao/kv/gitlab/ci-token/token" in policy
+    adapter.close()
+
+
+def test_egress_policy_without_rules_is_unchanged():
+    adapter = KubectlAteAdapter(
+        kubectl_ate="kubectl-ate",
+        atespace="nestling",
+        template="t",
+        model_host="gateway.example",
+        model_port=80,
+        model_tls=False,
+    )
+    assert adapter._egress_policy() == adapter._egress_policy(egress=())
+    adapter.close()
+
+
+def test_runner_profile_egress_is_parsed_and_validated():
+    import json
+    import os
+
+    payload = [
+        {
+            "id": "rea",
+            "label": "REA",
+            "template": "nestling-runner-rea",
+            "image": "localhost:5001/runner@sha256:abc",
+            "egress": [
+                {
+                    "hostnames": ["gitlab.com", "codeload.github.com"],
+                    "header": "Authorization",
+                    "prefix": "Bearer ",
+                    "credentialUri": "ate-secret://bao/kv/gitlab/ci-token/token",
+                }
+            ],
+        }
+    ]
+    os.environ["NESTLING_RUNNER_PROFILES"] = json.dumps(payload)
+    profiles = config._runner_profiles()
+    assert profiles[0].egress[0].hostnames == ("gitlab.com", "codeload.github.com")
+    assert profiles[0].egress[0].credential_uri == "ate-secret://bao/kv/gitlab/ci-token/token"
+
+    for bad in (
+        {"hostnames": [], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a/b"},
+        {"hostnames": ["git lab.com"], "header": "Authorization", "credentialUri": "ate-secret://bao/kv/a/b"},
+        {"hostnames": ["gitlab.com"], "header": "", "credentialUri": "ate-secret://bao/kv/a/b"},
+        {"hostnames": ["gitlab.com"], "header": "Authorization", "prefix": "it's"},
+        {"hostnames": ["gitlab.com"], "header": "Authorization", "credentialUri": "k8s-secret://x"},
+    ):
+        payload[0]["egress"] = [bad]
+        os.environ["NESTLING_RUNNER_PROFILES"] = json.dumps(payload)
+        with pytest.raises(ValueError, match="egress"):
+            config._runner_profiles()
 
 
 def test_config_repr_hides_secrets():

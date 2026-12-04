@@ -16,3 +16,4 @@ __pycache__/
 /deploy/agentgateway/openrouter.key
 .agents
 skills-lock.json
+bao-credprovider/bao-credprovider

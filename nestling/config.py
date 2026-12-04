@@ -16,6 +16,23 @@ def _env_int(name: str, default: int) -> int:
 
 
 @dataclass(frozen=True)
+class EgressRule:
+    """One external destination a job's egress policy opens, with the
+    credential the egress gateway injects into the named header.
+
+    The actor sends the header with a placeholder value; the gateway
+    resolves `credential_uri` (an ate-secret:// URI, class "bao" backed by
+    OpenBao) and replaces the value out of band. The actor never holds the
+    secret.
+    """
+
+    hostnames: tuple[str, ...]
+    header: str
+    prefix: str = ""
+    credential_uri: str = ""
+
+
+@dataclass(frozen=True)
 class RunnerProfile:
     """A selectable runner image and its Substrate ActorTemplate."""
 
@@ -24,6 +41,7 @@ class RunnerProfile:
     template: str
     image: str
     description: str = ""
+    egress: tuple[EgressRule, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,6 +144,45 @@ class Config:
         return self._model_url.scheme == "https"
 
 
+def _egress_rules(index: int, item: dict) -> tuple[EgressRule, ...]:
+    raw = item.get("egress", [])
+    if raw in (None, "", []):
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(f"NESTLING_RUNNER_PROFILES[{index}].egress must be a JSON array")
+    rules: list[EgressRule] = []
+    for entry_index, entry in enumerate(raw):
+        where = f"NESTLING_RUNNER_PROFILES[{index}].egress[{entry_index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where} must be an object")
+        hostnames = tuple(
+            str(host).strip().lower() for host in entry.get("hostnames", []) if str(host).strip()
+        )
+        header = str(entry.get("header", "")).strip()
+        prefix = str(entry.get("prefix", ""))
+        credential_uri = str(entry.get("credentialUri", "")).strip()
+        if not hostnames:
+            raise ValueError(f"{where} needs at least one hostname")
+        for host in hostnames:
+            if any(char in host for char in "/: "):
+                raise ValueError(f"{where} hostname {host!r} must be a bare DNS name")
+        if not header:
+            raise ValueError(f"{where} needs a header")
+        if "'" in prefix or "\n" in prefix:
+            raise ValueError(f"{where} prefix must not contain quotes or newlines")
+        if not credential_uri.startswith("ate-secret://"):
+            raise ValueError(f"{where} credentialUri must be an ate-secret:// URI")
+        rules.append(
+            EgressRule(
+                hostnames=hostnames,
+                header=header,
+                prefix=prefix,
+                credential_uri=credential_uri,
+            )
+        )
+    return tuple(rules)
+
+
 def _runner_profiles() -> tuple[RunnerProfile, ...]:
     raw = _env("NESTLING_RUNNER_PROFILES")
     if not raw.strip():
@@ -149,7 +206,7 @@ def _runner_profiles() -> tuple[RunnerProfile, ...]:
             raise ValueError(
                 f"NESTLING_RUNNER_PROFILES[{index}] is missing {', '.join(missing)}"
             )
-        profiles.append(RunnerProfile(**values))
+        profiles.append(RunnerProfile(**values, egress=_egress_rules(index, item)))
     return tuple(profiles)
 
 

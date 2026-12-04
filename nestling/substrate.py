@@ -20,8 +20,9 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, Sequence
 
+from .config import EgressRule
 from .process import free_port, terminate
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -49,7 +50,9 @@ class RunnerEndpoint:
 
 class SubstrateAdapter(Protocol):
     def create_actor(self, actor: str, template: str | None = None) -> None: ...
-    def apply_egress_policy(self, actor: str) -> None: ...
+    def apply_egress_policy(
+        self, actor: str, egress: Sequence[EgressRule] = ()
+    ) -> None: ...
     def open_proxy(self, actor: str) -> RunnerEndpoint: ...
     def delete_actor(self, actor: str) -> None: ...
     def list_actors(self) -> list[str]: ...
@@ -135,11 +138,11 @@ class KubectlAteAdapter:
         if result.returncode != 0 and "already exists" not in (result.stderr + result.stdout).lower():
             raise RuntimeError(f"create actor failed: {result.stderr.strip() or result.stdout.strip()}")
 
-    def apply_egress_policy(self, actor: str) -> None:
+    def apply_egress_policy(self, actor: str, egress: Sequence[EgressRule] = ()) -> None:
         # One file per actor: two concurrent jobs must not overwrite each
         # other's policy between write and `kubectl-ate create`.
         policy = Path(self._tmpdir) / f"egress-policy-{actor}.yaml"
-        policy.write_text(self._egress_policy(), encoding="utf-8")
+        policy.write_text(self._egress_policy(egress), encoding="utf-8")
         try:
             result = self._run(
                 ["create", "egress-policy", actor, *self._actor_args(), "-f", str(policy)]
@@ -151,13 +154,19 @@ class KubectlAteAdapter:
         finally:
             policy.unlink(missing_ok=True)
 
-    def _egress_policy(self) -> str:
-        """The one egress rule the actor gets: the model endpoint and nothing else.
+    def _egress_policy(self, egress: Sequence[EgressRule] = ()) -> str:
+        """The egress rules the actor gets.
 
-        For a plain-HTTP endpoint (agentgateway in front of the provider) the
-        rule only opens the destination. For HTTPS it also makes the gateway
-        replace the placeholder Authorization header with the real credential,
-        which the sandbox never sees.
+        The model endpoint is always open. For a plain-HTTP endpoint
+        (agentgateway in front of the provider) the rule only opens the
+        destination. For HTTPS it also makes the gateway replace the
+        placeholder Authorization header with the real credential, which
+        the sandbox never sees.
+
+        Each profile egress entry opens one further https destination and
+        injects the credential its URI names, again replacing a placeholder
+        the sandbox sent. The runner template already trusts the gateway's
+        MITM CA (egress-trust volume, SSL_CERT_FILE in goose).
         """
         header = (
             "metadata:\n"
@@ -165,6 +174,17 @@ class KubectlAteAdapter:
             "  name: default\n"
             "rules:\n"
         )
+        rules = ""
+        for rule in egress:
+            rules += "  - https:\n      hostnames:\n"
+            rules += "".join(f"        - {host}\n" for host in rule.hostnames)
+            rules += (
+                "      effects:\n"
+                "        replaceHeaders:\n"
+                f"          - header: {rule.header}\n"
+                f"            prefix: '{rule.prefix}'\n"
+                f"            credentialUri: {rule.credential_uri}\n"
+            )
         if not self.model_tls:
             return header + (
                 "  - http:\n"
@@ -180,7 +200,7 @@ class KubectlAteAdapter:
                 "              audiences:\n"
                 f"                - {ACTOR_JWT_AUDIENCE}\n"
                 f"              expirationSeconds: {ACTOR_JWT_SECONDS}\n"
-            )
+            ) + rules
         return header + (
             "  - https:\n"
             "      hostnames:\n"
@@ -190,7 +210,7 @@ class KubectlAteAdapter:
             "          - header: Authorization\n"
             "            prefix: 'Bearer '\n"
             f"            credentialUri: {self.credential_uri}\n"
-        )
+        ) + rules
 
     def open_proxy(self, actor: str, *, timeout: float = 180) -> RunnerEndpoint:
         port = self._allocate_port()

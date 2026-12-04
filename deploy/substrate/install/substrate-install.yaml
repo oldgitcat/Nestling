@@ -36,10 +36,13 @@ images:
   repo: ghcr.io/agent-substrate/substrate
   tag: v1.0.1
 
-# Egress credential provider and router ingress as in the upstream quickstart.
-# v1.0.1 settings documents take no lists: the file channel is string-valued
-# like ATE_INGRESS_ALLOWED_SPIFFE_IDS (comma-separate several IDs).
+# Egress credential providers as in the upstream quickstart, plus OpenBao
+# (deploy/bao/): "k8s.io" resolves ate-secret://k8s.io/... from Kubernetes
+# Secrets, "bao" resolves ate-secret://bao/kv/<path>/<key> from OpenBao
+# through bao-credprovider. The k8s.io provider stays for the https model
+# fallback; a policy URI naming no configured provider fails closed.
+# v1.0.1 settings documents take no lists: both values stay string-valued.
 atenet:
   egress:
-    credentialProvider: '{"name":"k8s.io"}'
+    credentialProvider: '[{"name":"k8s.io"},{"name":"bao","address":"bao-credprovider.ate-system.svc:50051"}]'
 ingressAllowedSPIFFEIDs: spiffe://cluster.local/ns/ate-system/sa/atenet-client

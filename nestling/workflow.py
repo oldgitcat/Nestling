@@ -217,7 +217,8 @@ def _step_create_actor(job_id: str) -> str:
     template = job.get("runner_template") or svc.config.default_profile.template
     svc.adapter.create_actor(actor, template=template)
     svc.store.set_runtime_ref(job_id, actor)
-    svc.adapter.apply_egress_policy(actor)
+    profile = svc.config.profile(job.get("sandbox", "")) or svc.config.default_profile
+    svc.adapter.apply_egress_policy(actor, profile.egress)
     return actor
 
 

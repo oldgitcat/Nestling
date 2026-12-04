@@ -1,0 +1,143 @@
+# The OpenBao credential provider for the egress gateway: resolves
+# ate-secret://bao/kv/<path>/<key> URIs (source: bao-credprovider/) against
+# OpenBao in bao-system. Actors of the atespace `nestling` only; fail
+# closed. Registered as the "bao" provider class in
+# deploy/substrate/install/substrate-install.yaml.
+#
+# The egress gateway dials over mTLS, like it does the bundled k8s provider:
+# this serving certificate is the projected servicedns identity (the signer
+# derives its SAN from the Service below), callers must present a podidentity
+# certificate carrying the egress injector's SPIFFE SAN, and the NetworkPolicy
+# admits only the gateway on top.
+#
+#   docker build -f docker/credprovider.Dockerfile -t localhost:5001/bao-credprovider:dev .
+#   docker push localhost:5001/bao-credprovider:dev   # then pin the digest below
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bao-credprovider
+  namespace: ate-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bao-credprovider
+  template:
+    metadata:
+      labels:
+        app: bao-credprovider
+    spec:
+      containers:
+        - name: provider
+          image: localhost:5001/bao-credprovider@sha256:ac137d4135758802e4aa25f21b15a5c1d6f8d256fe7a4e894af97b351034708f
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen-address=:50051
+            - --bao-address=$(BAO_ADDR)
+            - --bao-token=$(BAO_TOKEN)
+            - --allowed-atespace=$(BAO_ALLOWED_ATESPACE)
+            # Serve with the pod's servicedns identity (SAN
+            # bao-credprovider.ate-system.svc) and require the injector's
+            # podidentity client certificate, pinned to the egress gateway.
+            - --server-cred-bundle=/run/servicedns.podcert.ate.dev/credential-bundle.pem
+            - --client-ca-file=/run/podidentity.podcert.ate.dev/trust-bundle.pem
+          env:
+            - name: BAO_ADDR
+              value: http://bao.bao-system.svc:8200
+            # Read-only token created once during bootstrap (DEPLOYMENT.md);
+            # rotate it with a new bao token create + secret update.
+            - name: BAO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: bao-credprovider-token
+                  key: token
+            - name: BAO_ALLOWED_ATESPACE
+              value: nestling
+          ports:
+            - containerPort: 50051
+              name: grpc
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: servicedns
+              mountPath: /run/servicedns.podcert.ate.dev
+              readOnly: true
+            - name: podidentity
+              mountPath: /run/podidentity.podcert.ate.dev
+              readOnly: true
+      volumes:
+        - name: servicedns
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        - name: podidentity
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bao-credprovider
+  namespace: ate-system
+spec:
+  type: ClusterIP
+  selector:
+    app: bao-credprovider
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+      protocol: TCP
+---
+# Only the egress gateway may reach the provider, mirroring the bundled
+# k8s-credential-provider's policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bao-credprovider
+  namespace: ate-system
+spec:
+  podSelector:
+    matchLabels:
+      app: bao-credprovider
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - protocol: TCP
+          port: 50051

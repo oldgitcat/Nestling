@@ -241,6 +241,64 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 Die ausführliche Betriebsanleitung steht in
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
+## Optional: OpenBao (Credential-Injection)
+
+Profile können Jobs Credentials für externe Services mitgeben, ohne dass
+die Sandbox sie je sieht: die Job-Egress-Policy nennt einen
+`ate-secret://bao/...`-Pfad, das Egress-Gateway holt den Wert über
+`bao-credprovider` aus OpenBao und setzt ihn in den Header, den der Runner
+als Platzhalter gesendet hat. Das Beispiel in `deploy/core/42-configmap.yaml`
+(REA-Profil, `gitlab.com`) zeigt die Form; jedes Ziel und jeder Pfad ist
+möglich (Harbor, Nexus, …), mehrere Einträge pro Profil erlaubt.
+
+```sh
+# 1. OpenBao: persistent (Raft auf PVC), Sidecar unsealt nach Restarts.
+kubectl apply -f deploy/bao/00-openbao.yaml
+kubectl -n bao-system rollout status deploy/bao   # bleibt NotReady bis unsealed
+
+# 2. Einmalig initialisieren (alles via kubectl exec, kein lokales bao nötig):
+INIT=$(kubectl -n bao-system exec deploy/bao -c bao -- \
+  bao operator init -key-shares=1 -key-threshold=1 -format=json)
+echo "$INIT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("unseal:", d["unseal_keys_b64"][0]); print("root:", d["root_token"])'
+kubectl -n bao-system create secret generic bao-unseal --from-literal=key=<UNSEAL_KEY>
+kubectl -n bao-system create secret generic bao-root --from-literal=token=<ROOT_TOKEN>
+kubectl -n bao-system rollout restart deployment/bao
+kubectl -n bao-system rollout status deployment/bao   # jetzt Ready
+
+# 3. kv-v2 und einen read-only Token für den Provider anlegen:
+ROOT=<ROOT_TOKEN>
+kubectl -n bao-system exec deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
+  bao secrets enable -path=kv kv-v2
+kubectl -n bao-system exec -i deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
+  bao policy write read-kv - <<'EOF'
+path "kv/data/*" { capabilities = ["read"] }
+EOF
+BAOTOKEN=$(kubectl -n bao-system exec deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
+  bao token create -policy=read-kv -field=token)
+kubectl -n ate-system create secret generic bao-credprovider-token \
+  --from-literal=token="$BAOTOKEN"
+
+# 4. Provider bauen, deployen und registrieren:
+docker build -f docker/credprovider.Dockerfile -t localhost:5001/bao-credprovider:dev .
+docker push localhost:5001/bao-credprovider:dev
+# Push-Digest in deploy/bao/20-credprovider.yaml eintragen, dann:
+kubectl apply -f deploy/bao/20-credprovider.yaml
+
+# 5. Beim Substrate-Install ist der Provider registriert
+#    (deploy/substrate/install/substrate-install.yaml, Klasse "bao"); einmal
+#    den bekannten Install-Befehl erneut ausführen:
+#      cd substrate && go run ./cmd/ate-setup deploy ate-system --config ../deploy/substrate/install/substrate-install.yaml
+#    (mit dem Connection-String aus der Betriebsanleitung)
+
+# 6. Ein Secret setzen (Beispiel; Rotation ist derselbe Befehl):
+kubectl -n bao-system exec deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
+  bao kv put -mount=kv gitlab/ci-token token=<GITLAB_TOKEN>
+```
+
+Der Root-Token ist nur Bootstrap-Material; er kann danach revokiert
+werden. Details zum Betrieb (Restart-Verhalten, Rotation, Upgrade-Pfade)
+stehen in der [Betriebsanleitung](docs/OPERATIONS.md#openbao).
+
 ## Tests und Lint
 
 ```sh

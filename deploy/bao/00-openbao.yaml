@@ -1,0 +1,184 @@
+# OpenBao, single-node, for the egress credential-injection path. The egress
+# gateway asks bao-credprovider (deploy/bao/20-credprovider.yaml) for a
+# credential; the provider reads it from here. Actors never touch OpenBao.
+#
+# Persistent by design: Raft on the PVC below survives pod restarts, and the
+# `unseal` sidecar re-unseals automatically from Secret `bao-unseal`.
+# Trade-off (dev cluster): the unseal key lives in a Kubernetes Secret, the
+# same trust domain as the cluster itself. Upgrade path: KMS auto-unseal.
+#
+# Bootstrap once per cluster (all via kubectl exec; no host CLI needed),
+# see DEPLOYMENT.md "OpenBao und Credential-Injection":
+#   kubectl apply -f deploy/bao/00-openbao.yaml
+#   kubectl -n bao-system exec deploy/bao -c bao -- \
+#     bao operator init -key-shares=1 -key-threshold=1 -format=json
+#   kubectl -n bao-system create secret generic bao-unseal \
+#     --from-literal=key=<unseal_keys_b64 from the JSON>
+#   kubectl -n bao-system create secret generic bao-root \
+#     --from-literal=token=<root_token from the JSON>
+#   kubectl -n bao-system rollout restart deployment/bao
+#   kubectl -n bao-system rollout status deployment/bao
+#
+# The pod stays NotReady until it is unsealed; that is the readiness probe.
+# The root token is bootstrap-only: the provider gets its own read-only
+# token, the root token can be revoked afterwards.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bao-system
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bao-data
+  namespace: bao-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bao-config
+  namespace: bao-system
+data:
+  bao.hcl: |
+    storage "raft" {
+      node_id = "bao"
+      path    = "/data"
+    }
+    listener "tcp" {
+      address         = "[::]:8200"
+      cluster_address = "[::]:8201"
+      tls_disable     = 1
+    }
+    api_addr     = "http://bao.bao-system.svc:8200"
+    cluster_addr = "http://bao.bao-system.svc:8201"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bao
+  namespace: bao-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bao
+  template:
+    metadata:
+      labels:
+        app: bao
+    spec:
+      # The image runs as uid 100 (openbao); the volume is group-writable.
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: bao
+          image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          imagePullPolicy: IfNotPresent
+          # The CLI (probes and every `kubectl exec ... -- bao ...`) defaults
+          # to https; this listener is plain http.
+          env:
+            - name: BAO_ADDR
+              value: http://127.0.0.1:8200
+          command: ["bao", "server", "-config", "/etc/bao/bao.hcl"]
+          ports:
+            - containerPort: 8200
+              name: api
+          # Unsealed is the only state that should serve; bao status exits
+          # non-zero while sealed or uninitialized.
+          readinessProbe:
+            exec:
+              command: ["bao", "status"]
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            exec:
+              command: ["bao", "status"]
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/bao
+              readOnly: true
+        # Unseals after every restart. The key is optional so the pod starts
+        # before the first init; once Secret bao-unseal exists, a restart
+        # makes this sidecar take over.
+        - name: unseal
+          image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              while true; do
+                if [ -n "$BAO_UNSEAL_KEY" ]; then
+                  if bao status 2>&1 | grep -q "Sealed.*true"; then
+                    bao operator unseal "$BAO_UNSEAL_KEY" >/dev/null 2>&1 || true
+                  fi
+                fi
+                sleep 10
+              done
+          env:
+            - name: BAO_ADDR
+              value: http://127.0.0.1:8200
+            - name: BAO_UNSEAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bao-unseal
+                  key: key
+                  optional: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: bao-data
+        - name: config
+          configMap:
+            name: bao-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bao
+  namespace: bao-system
+spec:
+  type: ClusterIP
+  selector:
+    app: bao
+  ports:
+    - name: api
+      port: 8200
+      targetPort: api
+---
+# Only the credential provider reaches the API. The unseal sidecar talks to
+# the loopback inside the pod, which no NetworkPolicy governs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bao
+  namespace: bao-system
+spec:
+  podSelector:
+    matchLabels:
+      app: bao
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+          podSelector:
+            matchLabels:
+              app: bao-credprovider
+      ports:
+        - protocol: TCP
+          port: 8200

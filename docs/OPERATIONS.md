@@ -297,6 +297,42 @@ Nicht geheime Werte stehen in `deploy/core/42-configmap.yaml`;
 `http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1`, und
 `NESTLING_MODEL_CREDENTIAL_URI` bleibt leer.
 
+### OpenBao (Credential-Injection)
+
+OpenBao (`deploy/bao/00-openbao.yaml`, Namespace `bao-system`) hält die
+Credentials, die Jobs für externe Services brauchen. Die Job-Egress-Policy
+nennt sie als `ate-secret://bao/kv/<pfad>/<key>`; `bao-credprovider`
+(`deploy/bao/20-credprovider.yaml`, Klasse „bao" im Substrate-Install)
+liest sie out-of-band und das Egress-Gateway injiziert den Wert. Die
+Sandbox sieht das Credential nie.
+
+- **Persistenz:** Raft auf dem PVC `bao-data`; der `unseal`-Sidecar unsealt
+  nach jedem Restart automatisch aus dem Secret `bao-unseal`. Nach einem
+  Pod-Restart ist nichts nachzuholen. (Der Unseal-Schlüssel liegt damit in
+  der Trust-Domain des Clusters; Upgrade-Pfad: KMS-Auto-Unseal.)
+- **Secrets setzen/rotieren** (mit dem Root-Token aus dem Bootstrap):
+  ```sh
+  kubectl -n bao-system exec deploy/bao -c bao -- env BAO_TOKEN="$ROOT" -- \
+    bao kv put -mount=kv gitlab/ci-token token=<TOKEN>
+  ```
+  Rotation ist derselbe Befehl; ein laufender Job, der das Credential schon
+  injiziert bekommen hat, behält seinen Wert.
+- **Autorisierung:** App-seitig rendert nur ein Profil mit `egress`-Feld
+  die Regel; provider-seitig wird zusätzlich nur die Atespace `nestling`
+  mit Pfad-Präfix `kv/` zugelassen, fail-closed. Der Provider-Token hat
+  read-only auf `kv/data/*` und rotierbar via `bao token create` +
+  Secret-Update + Rollout-Restart.
+- **Profile konfigurieren:** `NESTLING_RUNNER_PROFILES` trägt pro Eintrag
+  eine `egress`-Liste (`hostnames`, `header`, `prefix`, `credentialUri`);
+  das REA-Beispiel in `deploy/core/42-configmap.yaml` zeigt die Form. Bei
+  Registry-Flows (Harbor, Nexus) alle beteiligten Hostnamen (Registry +
+  Token-Realm) in ein Feld-Objekt aufnehmen.
+- **Root-Token:** nur Bootstrap; nach dem Setup revokierbar
+  (`bao token revoke`).
+
+Setup und Reihenfolge stehen in
+[DEPLOYMENT.md](../DEPLOYMENT.md#optional-openbao-credential-injection).
+
 ## Modellzugriff über agentgateway
 
 Alle Modellaufrufe gehen von der MicroVM über das Substrate-Egress-Gateway zu
