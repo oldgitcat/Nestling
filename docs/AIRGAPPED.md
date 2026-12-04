@@ -157,6 +157,7 @@ Release-Set, nicht für Nestling.
 | PostgreSQL (eigenes Deployment, `deploy/infra`) | `postgres:18@sha256:64c8b0d3…` (Debian; enthält openssl für den TLS-Init) |
 | RustFS (Substrate + Nestling-Bucket) | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | RustFS-IAM-Job (Nestling) | `rustfs/rc:v0.1.38@sha256:3c080aff…` |
+| JWKS-Sync-Job (Nestling) | `alpine/k8s:1.37.0@sha256:b421c2e9…` |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6…` |
 | Jaeger (Substrate) | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
 | Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
@@ -276,6 +277,7 @@ mirror() {
 mirror docker.io/library/postgres:18 postgres-18
 mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
 mirror docker.io/rustfs/rc:v0.1.38 rustfs-rc-0.1.38
+mirror docker.io/alpine/k8s:1.37.0 alpine-k8s-1.37.0
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
 mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
@@ -462,6 +464,7 @@ copy() {
 copy postgres-18 library/postgres:18
 copy rustfs-1.0.3 library/rustfs:1.0.3
 copy rustfs-rc-0.1.38 rustfs/rc:v0.1.38
+copy alpine-k8s-1.37.0 alpine/k8s:1.37.0
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
 copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
@@ -575,6 +578,8 @@ sed -i "s#postgres:18@sha256:[0-9a-f]*#$REGISTRY/library/postgres:18@sha256:<POS
   deploy/infra/00-postgres.yaml
 sed -i "s#rustfs/rc:v0.1.38@sha256:[0-9a-f]*#$REGISTRY/rustfs/rc:v0.1.38@sha256:<RC_DIGEST>#" \
   deploy/substrate/42-rustfs-iam.yaml
+sed -i "s#alpine/k8s:1.37.0@sha256:[0-9a-f]*#$REGISTRY/alpine/k8s:1.37.0@sha256:<K8S_DIGEST>#" \
+  deploy/agentgateway/30-jwks-sync.yaml
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
   deploy/observability/10-lgtm.yaml
 sed -i "s#caddy:2.10.2-alpine@sha256:[0-9a-f]*#$REGISTRY/library/caddy:2.10.2-alpine@sha256:<CADDY_DIGEST>#" \

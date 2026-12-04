@@ -66,7 +66,7 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 
    Auf einer frischen Installation das App-Secret mit DB-Passwörtern und einem
    zufälligen S3-Schlüssel anlegen. Auf einem bestehenden Cluster unverändert
-   lassen, aber die zwei Substrate-Schlüssel ergänzen, falls sie noch fehlen
+   lassen, aber den Substrate-Schlüssel ergänzen, falls er noch fehlt
    (sehen in `deploy/examples/secret.example.yaml` nach):
 
    ```sh
@@ -168,6 +168,7 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    einmal sofort auslösen:
 
    ```sh
+   kubectl -n agentgateway-system delete job jwks-sync-initial --ignore-not-found
    kubectl -n agentgateway-system create job --from=cronjob/agentgateway-jwks-sync \
      jwks-sync-initial
    ```

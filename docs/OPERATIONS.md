@@ -387,12 +387,15 @@ ein öffentlicher Schlüsselsatz, aber ein Snapshot. Der CronJob
 `agentgateway-jwks-sync` (`deploy/agentgateway/30-jwks-sync.yaml`) hält ihn
 stündlich aktuell: Er holt das Dokument über den API-Service-Proxy (der
 API-Server vertraut dem IdP-Zertifikat schon) und ersetzt genau das
-`jwks.inline`-Feld der Policy. Auf einem neuen Cluster oder nach einer
+`jwks.inline`-Feld der Policy. Auf einem neuen Cluster, nach einer
 Rotation der Actor-JWT-Schlüssel (`kubectl ate admin ...
-actor-id-jwt-pool`) einmal sofort auslösen, statt auf die nächste
-Stunde zu warten:
+actor-id-jwt-pool`) oder nach einem erneuten
+`kubectl apply -k deploy/agentgateway` – das setzt die Policy wieder auf
+den eingefrorenen Snapshot zurück – einmal sofort auslösen, statt auf die
+nächste Stunde zu warten:
 
 ```sh
+kubectl -n agentgateway-system delete job jwks-sync-initial --ignore-not-found
 kubectl -n agentgateway-system create job --from=cronjob/agentgateway-jwks-sync \
   jwks-sync-initial
 ```
