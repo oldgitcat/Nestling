@@ -37,8 +37,9 @@ images:
   tag: v1.0.1
 
 # Egress credential provider and router ingress as in the upstream quickstart.
+# v1.0.1 settings documents take no lists: the file channel is string-valued
+# like ATE_INGRESS_ALLOWED_SPIFFE_IDS (comma-separate several IDs).
 atenet:
   egress:
     credentialProvider: '{"name":"k8s.io"}'
-ingressAllowedSPIFFEIDs:
-  - spiffe://cluster.local/ns/ate-system/sa/atenet-client
+ingressAllowedSPIFFEIDs: spiffe://cluster.local/ns/ate-system/sa/atenet-client

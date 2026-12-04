@@ -407,6 +407,9 @@ def test_substrate_install_document_has_no_credentials():
     # The document names only what differs from the installer defaults, and
     # connection strings travel through the environment, never the file.
     assert "ateapi" not in install
+    # The file channel is string-valued: v1.0.1 rejects lists here.
+    assert isinstance(install["ingressAllowedSPIFFEIDs"], str)
+    assert install["ingressAllowedSPIFFEIDs"].startswith("spiffe://")
 
 
 def test_secret_example_carries_substrate_db_login():
