@@ -13,8 +13,9 @@
 #     --from-literal=DB_PASSWORD="$PW" \
 #     --from-literal=BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 12)"
 #   cat deploy/keycloak/10-postgres-keycloak.sql | kubectl -n nestling exec -i \
-#     deploy/nestling-postgres -- psql -U postgres -d postgres -v pw="$PW"
-#   kubectl apply -f deploy/keycloak/00-keycloak.yaml
+#     deploy/nestling-postgres -- psql -U postgres -d postgres \
+#     -v ON_ERROR_STOP=1 -v pw="$PW"
+#   kubectl apply -f deploy/keycloak/00-keycloak.yaml deploy/keycloak/30-postgres-netpol.yaml
 #   kubectl -n keycloak rollout status deployment/keycloak
 #
 # The realm (clients and their dev secrets below) imports on first start

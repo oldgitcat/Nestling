@@ -11,7 +11,7 @@
 # its database and the `substrate` database come from
 # 10-postgres-bootstrap.sql. PostgreSQL 18 refuses to demote the bootstrap
 # superuser, so it stays superuser - but it never leaves the pod: the
-# pg_hba.conf admits only the two SCRAM logins over the network.
+# pg_hba.conf admits only the three SCRAM logins over the network.
 #
 #   kubectl apply -f deploy/core/00-namespace.yaml
 #   kubectl apply -f deploy/infra/00-postgres.yaml

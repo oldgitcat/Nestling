@@ -169,7 +169,11 @@ Weitere Endpunkte:
 
 Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar (hinter dem Keycloak-Login).
 Über den direkten App-Service (`svc/nestling-app`) entfällt das Login; er ist
-nur für interne Aufrufe gedacht.
+nur für interne Aufrufe gedacht:
+
+```sh
+kubectl -n nestling port-forward svc/nestling-app 8090:8080
+```
 
 ## Konfiguration
 

@@ -250,7 +250,7 @@ Shell-History gelandet ist, bei OpenRouter rotieren und das Secret neu setzen.
 ### PostgreSQL
 
 Nestling betreibt sein eigenes PostgreSQL 18 in `nestling`
-(`deploy/infra/00-postgres.yaml`, Deployment `nestling-postgres`) mit zwei
+(`deploy/infra/00-postgres.yaml`, Deployment `nestling-postgres`) mit drei
 Datenbanken:
 
 - `nestling`: Rolle `nestling` (SCRAM über TLS, nur diese Datenbank) für App
@@ -263,6 +263,10 @@ Datenbanken:
   und Grants provisioniert Substrates eigenes `setup.sql` (Schritt 3 im
   [Deployment](../DEPLOYMENT.md#reihenfolge)); der Installer selbst
   provisioniert externe Datenbanken nie.
+- `keycloak` (optional, nur mit dem mitgelieferten SSO-Keycloak): Rolle
+  `keycloak` auf ihrer eigenen Datenbank, Bootstrap per
+  `deploy/keycloak/10-postgres-keycloak.sql`, Netzpfad über die additive
+  Policy `deploy/keycloak/30-postgres-netpol.yaml`.
 
 Der Superuser `postgres` aus dem Image-Bootstrap bleibt Superuser –
 PostgreSQL 18 verbietet ohnehin, ihn zu demotieren –, hat aber laut
@@ -875,7 +879,9 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Netzwerk:** PostgreSQL läuft in `nestling`, RustFS in `ate-system`.
   Die Ingress-Policy `nestling-postgres` in
   `deploy/infra/00-postgres.yaml` gibt den App-Pods (Port 5432) und
-  Substrates `ate-api-server` den Zugang;
+  Substrates `ate-api-server` den Zugang; die additive Policy in
+  `deploy/keycloak/30-postgres-netpol.yaml` (nur mit dem mitgelieferten
+  Keycloak anwenden) öffnet Port 5432 zusätzlich für die Keycloak-Pods;
   `deploy/substrate/41-rustfs-nestling.yaml` öffnet Port 9000 für den
   App-Pod.
   Weitere Egress-Pfade bleiben bewusst offen, weil der Adapter Substrate und

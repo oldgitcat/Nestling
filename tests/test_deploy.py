@@ -233,6 +233,10 @@ def test_oauth2_proxy_gate_splits_browser_and_cluster_urls():
     sources = [item["secretRef"]["name"] for item in container["envFrom"] if "secretRef" in item]
     assert "oauth2-proxy-secrets" in sources
 
+    # The gate ships with the rest of core: 47-caddy.yaml depends on it.
+    kustomization = _load(ROOT / "deploy/core/kustomization.yaml")
+    assert "48-oauth2-proxy.yaml" in kustomization["resources"]
+
 
 def test_keycloak_is_a_separate_swappable_module():
     documents = _load_all(ROOT / "deploy/keycloak/00-keycloak.yaml")

@@ -8,9 +8,13 @@ kind: Kustomization
 # PostgreSQL is Nestling's own deployment (deploy/infra/00-postgres.yaml);
 # Substrate connects to it as an external database. RustFS remains
 # Substrate's in ate-system. See DEPLOYMENT.md.
+# 48-oauth2-proxy.yaml belongs to the kustomization: 47-caddy.yaml
+# unconditionally forwards to it. Its secrets and the Keycloak bootstrap
+# come first (DEPLOYMENT.md "Single Sign-On mit Keycloak").
 resources:
   - 00-namespace.yaml
   - 42-configmap.yaml
   - 45-rbac.yaml
   - 44-app.yaml
   - 47-caddy.yaml
+  - 48-oauth2-proxy.yaml

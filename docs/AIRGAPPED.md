@@ -951,6 +951,16 @@ kubectl apply --server-side --field-manager=nestling-collector-config --force-co
 kubectl -n otel-system delete deployment/prometheus service/prometheus --ignore-not-found
 ```
 
+### 9.3a Single Sign-On (vor der ersten GUI-Nutzung)
+
+Die `deploy/core`-Kustomization enthält das OIDC-Gate
+(`48-oauth2-proxy.yaml`); ohne Keycloak-Bootstrap antworten die GUI-Routen
+mit 502. Einmal nach
+[DEPLOYMENT.md](../DEPLOYMENT.md#single-sign-on-mit-keycloak)
+aufsetzen — die dortigen Befehle gelten unverändert, die Images
+(Keycloak, oauth2-proxy) sind bereits gespiegelt und die
+Image-Referenzen in Abschnitt 6.1 umgeschrieben.
+
 ### 9.4 Image-Pull-Secrets
 
 Falls die interne Registry Auth verlangt, ergänze `imagePullSecrets` in den
@@ -960,19 +970,25 @@ können.
 
 ## 10. Smoke-Test
 
+Vorab einmal den SSO-Login aufsetzen (Secrets, Keycloak-Bootstrap und
+Gate) wie in
+[DEPLOYMENT.md](../DEPLOYMENT.md#single-sign-on-mit-keycloak)
+beschrieben — die Images stehen bereits in der internen Registry.
+
 ```sh
-kubectl -n nestling port-forward svc/nestling-app 8080:8080 &
-curl -fsS http://127.0.0.1:8080/readyz
-# GUI (Caddy, Keycloak-Login; Details in DEPLOYMENT.md):
-kubectl -n nestling port-forward svc/caddy 8081:8080 &
-curl -fsS http://127.0.0.1:8090/readyz   # direkter App-Service (Skripte umgehen das OIDC-Gate)
-curl -fsS http://127.0.0.1:8083/-/ready    # Prometheus durch das OIDC-Gate (Browser-Session)
+# Skripte/API: der direkte App-Service umgeht das OIDC-Gate.
+kubectl -n nestling port-forward svc/nestling-app 8090:8080 &
+curl -fsS http://127.0.0.1:8090/readyz
+
+# GUI: über Caddy; der Browser leitet auf den Keycloak-Login um.
+kubectl -n nestling port-forward svc/caddy \
+  8080:8080 8081:8081 8082:8082 8083:8083 8084:8084 &
 ```
 
 Dann einen echten Job anlegen:
 
 ```sh
-curl -fsS -X POST http://127.0.0.1:8080/api/jobs \
+curl -fsS -X POST http://127.0.0.1:8090/api/jobs \
   -F 'instruction=Antworte nur mit dem Wort AIRGAP-OK.'
 ```
 

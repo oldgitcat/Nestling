@@ -215,8 +215,11 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    kubectl get --raw '/api/v1/namespaces/nestling/services/http:nestling-app:8080/proxy/readyz'
    ```
 
-   Die GUI läuft über Caddy hinter dem OIDC-Gate (siehe Abschnitt
-   [Single Sign-On mit Keycloak](#single-sign-on-mit-keycloak)):
+   Die GUI läuft über Caddy hinter dem OIDC-Gate. Das Gate ist Teil von
+   `deploy/core`: **vor** der ersten GUI-Nutzung einmal die Sektion
+   [Single Sign-On mit Keycloak](#single-sign-on-mit-keycloak)
+   durchlaufen, sonst antworten die GUI-Routen mit 502 (Caddy verweist auf
+   den noch nicht eingerichteten Gate):
 
    ```sh
    kubectl -n nestling port-forward svc/caddy \
@@ -228,7 +231,7 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    Aufruf leitet auf den Keycloak-Login um; eine Session gilt für alle
    Ports, Grafana meldet sich automatisch mit dem Keycloak-User an.
    Skripte umgehen das Gate über den direkten App-Service
-   (s. [Betriebsanleitung](docs/OPERATIONS.md#diagnose-und-smoke-tests)):
+   (s. [Betriebsanleitung](docs/OPERATIONS.md#abbruch-timeout-diagnose)):
 
    ```sh
    kubectl -n nestling port-forward svc/nestling-app 8090:8080
@@ -334,31 +337,39 @@ Keycloak (`deploy/keycloak/`) ist ein **austauschbares Modul**: der Gate
 ### Das mitgelieferte Keycloak aufsetzen
 
 ```sh
-# 1. Secret und Datenbank (idempotent; die pg_hba erlaubt das Paar
-#    keycloak/keycloak auf der eigenen Datenbank):
+# 1. Secret und Datenbank (idempotent). Auf einem bestehenden Cluster die
+#    geaenderte pg_hba aus deploy/infra/00-postgres.yaml mit
+#    `kubectl apply -f deploy/infra/00-postgres.yaml && kubectl -n nestling
+#    rollout restart deployment/nestling-postgres` aktivieren, sonst bleibt
+#    die Keycloak-Verbindung am `reject` haengen:
 PW=$(openssl rand -hex 16)
 kubectl create namespace keycloak --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n keycloak create secret generic keycloak-secrets \
   --from-literal=DB_PASSWORD="$PW" \
   --from-literal=BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 12)"
 cat deploy/keycloak/10-postgres-keycloak.sql | kubectl -n nestling exec -i \
-  deploy/nestling-postgres -- psql -U postgres -d postgres -v pw="$PW"
+  deploy/nestling-postgres -- psql -U postgres -d postgres \
+  -v ON_ERROR_STOP=1 -v pw="$PW"
 
-# 2. Keycloak (Realm nestling mit den beiden Clients importiert) und die
-#    Caddy-Route dafuer:
-kubectl apply -f deploy/keycloak/00-keycloak.yaml
+# 2. Keycloak, die additive Postgres-Netzfreigabe und die Caddy-Route:
+#    (30-postgres-netpol.yaml oeffnet der Keycloak-Pods Port 5432 auf der
+#    Nestling-PostgreSQL; auf nicht-policy-enforcing CNIs wie kindnet ist
+#    es harmlos, auf allen anderen ueberlebt Keycloak nur damit.)
+kubectl apply -f deploy/keycloak/00-keycloak.yaml deploy/keycloak/30-postgres-netpol.yaml
 kubectl -n keycloak rollout status deployment/keycloak
 kubectl apply -f deploy/keycloak/20-caddy-auth-route.yaml
 
-# 3. Client-Secrets fuer den Gate (Dev-Werte aus dem Realm-Import):
+# 3. Client-Secrets fuer den Gate (Dev-Werte aus dem Realm-Import; auf
+#    Wiederholung zuerst das alte Secret loeschen):
+kubectl -n nestling delete secret oauth2-proxy-secrets --ignore-not-found
 kubectl -n nestling create secret generic oauth2-proxy-secrets \
   --from-literal=OAUTH2_PROXY_CLIENT_SECRET=nestling-dev-oauth2-gui-secret \
   --from-literal=OAUTH2_PROXY_COOKIE_SECRET="$(openssl rand -base64 16 | tr '/+' '_-' | tr -d '=')"
 
-# 4. Gate + Caddyfile + Grafana-OIDC ausrollen:
-kubectl apply -f deploy/core/48-oauth2-proxy.yaml
+# 4. Gate + Caddyfile + Grafana-OIDC ausrollen (48-oauth2-proxy.yaml ist
+#    Teil der deploy/core-Kustomization):
 kubectl apply -k deploy/core
-kubectl -n nestling rollout restart deployment/caddy deployment/oauth2-proxy
+kubectl -n nestling rollout restart deployment/caddy
 kubectl apply -k deploy/observability
 kubectl -n telemetry rollout restart deployment/otel-lgtm
 
@@ -383,10 +394,19 @@ ein Pod-Restart übersteht Realm, Clients und User ohne manuelle Schritte.
    das externe Realm zeigen lassen (Browser-URLs nach außen, Token/JWKS
    aus dem Cluster erreichbar) und das Client-Secret im
    oauth2-proxy-Secret setzen; in
-   `deploy/observability/10-lgtm.yaml` die drei Grafana-URLs analog.
-3. `deploy/keycloak/` **nicht** anwenden (und `20-caddy-auth-route.yaml`
-   löschen, falls vorhanden) — Caddy loggt dann nur eine harmlose
-   Import-Warnung.
+   `deploy/observability/10-lgtm.yaml` die drei Grafana-URLs **und
+   `GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET`** (Env-Wert am LGTM-Pod) auf das
+   externe grafana-Client setzen.
+3. `deploy/keycloak/` **nicht** anwenden und die Route des eventuell
+   bereits angewendeten lokalen Keycloak aus dem Cluster nehmen:
+
+   ```sh
+   kubectl -n nestling delete configmap caddy-keycloak-route --ignore-not-found
+   kubectl apply -k deploy/core
+   kubectl -n nestling rollout restart deployment/caddy
+   ```
+
+   Caddy loggt danach nur eine harmlose Import-Warnung.
 
 ## Tests und Lint
 
