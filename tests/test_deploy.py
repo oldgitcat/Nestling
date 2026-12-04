@@ -271,7 +271,8 @@ def test_app_uses_own_postgres():
     assert "sslmode=require" in env["NESTLING_POSTGRES_URL"]
     # The own server certificate is RSA-signed, so SCRAM channel binding works.
     assert "channel_binding" not in env["NESTLING_POSTGRES_URL"]
-    assert env["NESTLING_DBOS_SYSTEM_DATABASE_URL"] == env["NESTLING_POSTGRES_URL"]
+    # config.py falls back to NESTLING_POSTGRES_URL when this is unset.
+    assert "NESTLING_DBOS_SYSTEM_DATABASE_URL" not in env
 
 
 def test_own_postgres_hba_restricts_network_logins():
@@ -281,7 +282,7 @@ def test_own_postgres_hba_restricts_network_logins():
 
     assert "local all all trust" in hba
     assert "hostssl nestling nestling all scram-sha-256" in hba
-    assert "hostssl substrate substrate_owner_user,substrate_readwrite_user all scram-sha-256" in hba
+    assert "hostssl substrate substrate_user all scram-sha-256" in hba
     assert "host all all all reject" in hba
 
 
@@ -296,6 +297,22 @@ def test_own_postgres_is_digest_pinned_and_serves_tls():
     args = pod["containers"][0]["args"]
     assert "ssl=on" in args
     assert "hba_file=/etc/postgres-hba/pg_hba.conf" in args
+
+
+def test_own_postgres_keeps_the_image_bootstrap_superuser():
+    documents = _load_all(ROOT / "deploy/infra/00-postgres.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    env = {
+        item["name"]: item.get("value")
+        for item in deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+
+    # PostgreSQL 18 refuses to demote the bootstrap superuser, so the
+    # deployment leaves POSTGRES_USER at the image default `postgres` and
+    # keeps no superuser password. The hba gives that login no network path.
+    assert env["POSTGRES_HOST_AUTH_METHOD"] == "trust"
+    assert "POSTGRES_USER" not in env
+    assert "POSTGRES_PASSWORD" not in env
 
 
 def test_own_postgres_netpol_admits_app_and_ate_api_server():
@@ -326,17 +343,18 @@ def test_substrate_install_document_has_no_credentials():
     assert install["kind"] == "SubstrateInstall"
     assert install["kindCluster"]["enabled"] is True
     assert install["images"]["repo"] == "ghcr.io/agent-substrate/substrate"
-    # Connection strings travel through the environment, never the file.
-    assert set(install["ateapi"]["postgres"]) == {"schema"}
-    assert install["ateapi"]["postgres"]["schema"] == "substrate"
+    # The document names only what differs from the installer defaults, and
+    # connection strings travel through the environment, never the file.
+    assert "ateapi" not in install
 
 
-def test_secret_example_carries_substrate_db_logins():
+def test_secret_example_carries_substrate_db_login():
     secret = _load(ROOT / "deploy/examples/secret.example.yaml")
     keys = set(secret["stringData"])
 
     assert {"POSTGRES_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY"} <= keys
-    assert {"SUBSTRATE_DB_OWNER_PASSWORD", "SUBSTRATE_DB_READWRITE_PASSWORD"} <= keys
+    assert "SUBSTRATE_DB_PASSWORD" in keys
+    assert "SUBSTRATE_DB_OWNER_PASSWORD" not in keys
 
 
 def test_prometheus_scrapes_gateway_collector_and_pods():

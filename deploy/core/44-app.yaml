@@ -44,10 +44,9 @@ spec:
                   key: POSTGRES_PASSWORD
             # Own PostgreSQL (deploy/infra/00-postgres.yaml) with a
             # self-signed RSA certificate: TLS and SCRAM channel binding both
-            # work, no disable needed.
+            # work, no disable needed. DBOS falls back to this URL when
+            # NESTLING_DBOS_SYSTEM_DATABASE_URL is unset.
             - name: NESTLING_POSTGRES_URL
-              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@nestling-postgres.nestling.svc.cluster.local:5432/nestling?sslmode=require"
-            - name: NESTLING_DBOS_SYSTEM_DATABASE_URL
               value: "postgresql://nestling:$(POSTGRES_PASSWORD)@nestling-postgres.nestling.svc.cluster.local:5432/nestling?sslmode=require"
             - name: NESTLING_S3_ACCESS_KEY
               valueFrom:

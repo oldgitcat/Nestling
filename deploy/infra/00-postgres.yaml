@@ -7,8 +7,11 @@
 # the app needs no channel_binding=disable. A new certificate per pod start
 # is fine: no client pins it.
 #
-# Role and database bootstrap runs via kubectl exec (local socket is
-# trusted), see 10-postgres-bootstrap.sql and DEPLOYMENT.md.
+# The image bootstrap creates the `postgres` superuser only; the app login,
+# its database and the `substrate` database come from
+# 10-postgres-bootstrap.sql. PostgreSQL 18 refuses to demote the bootstrap
+# superuser, so it stays superuser - but it never leaves the pod: the
+# pg_hba.conf admits only the two SCRAM logins over the network.
 #
 #   kubectl apply -f deploy/core/00-namespace.yaml
 #   kubectl apply -f deploy/infra/00-postgres.yaml
@@ -39,9 +42,9 @@ data:
     # The app, SCRAM-authenticated over TLS, only its own database.
     hostssl nestling nestling all scram-sha-256
     # Substrate's control plane, SCRAM-authenticated over TLS, only its own
-    # database and only its two login roles.
-    hostssl substrate substrate_owner_user,substrate_readwrite_user all scram-sha-256
-    # Everything else, including non-TLS logins.
+    # database and only its single login (member of both substrate roles).
+    hostssl substrate substrate_user all scram-sha-256
+    # Everything else, including non-TLS logins and the superuser.
     host all all all reject
 ---
 apiVersion: v1
@@ -96,20 +99,15 @@ spec:
         - name: postgres
           image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
           imagePullPolicy: IfNotPresent
-          # POSTGRES_USER creates the app's login and database; the bootstrap
-          # SQL then demotes it from superuser. The admin login never leaves
-          # the pod: the pg_hba.conf above rejects every network login except
-          # the two SCRAM rules.
+          # POSTGRES_USER stays at the image default `postgres`, which
+          # PostgreSQL 18 never allows to demote. POSTGRES_HOST_AUTH_METHOD
+          # keeps initdb from demanding a superuser password; the actual
+          # server auth is the pg_hba.conf above, where the local socket is
+          # trusted inside the pod and every network login must match a
+          # SCRAM rule. The superuser has no network path at all.
           env:
-            - name: POSTGRES_USER
-              value: nestling
-            - name: POSTGRES_DB
-              value: nestling
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: nestling-secrets
-                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_HOST_AUTH_METHOD
+              value: trust
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           command: ["docker-entrypoint.sh"]
@@ -127,13 +125,16 @@ spec:
             - containerPort: 5432
               name: postgres
           readinessProbe:
+            # The bootstrap role `nestling` only exists after the SQL
+            # bootstrap; probe with the image's own login so a fresh volume
+            # becomes ready before it runs.
             exec:
-              command: ["pg_isready", "-U", "nestling", "-d", "nestling"]
+              command: ["pg_isready", "-U", "postgres"]
             periodSeconds: 5
             failureThreshold: 12
           livenessProbe:
             exec:
-              command: ["pg_isready", "-U", "nestling", "-d", "nestling"]
+              command: ["pg_isready", "-U", "postgres"]
             periodSeconds: 10
             failureThreshold: 6
           resources:

@@ -679,19 +679,14 @@ images:
   tag: v1.0.1
 storage:
   bucketName: ate-snapshots
-ateapi:
-  postgres:
-    schema: substrate
 EOF
 
-# Connection-Strings aus dem Secret (kein Flag, bewusst nur über die Umwelt):
+# Connection-String aus dem Secret (kein Flag, bewusst nur über die Umwelt;
+# der Owner-Pool fällt auf denselben String zurück):
 OWNER_PW=$(kubectl -n nestling get secret nestling-secrets \
-  -o jsonpath='{.data.SUBSTRATE_DB_OWNER_PASSWORD}' | base64 -d)
-RW_PW=$(kubectl -n nestling get secret nestling-secrets \
-  -o jsonpath='{.data.SUBSTRATE_DB_READWRITE_PASSWORD}' | base64 -d)
-export ATE_API_POSTGRES_OWNER_CONNECTION_STRING="postgresql://substrate_owner_user:${OWNER_PW}@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
-export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_readwrite_user:${RW_PW}@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
-unset OWNER_PW RW_PW
+  -o jsonpath='{.data.SUBSTRATE_DB_PASSWORD}' | base64 -d)
+export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_user:${OWNER_PW}@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
+unset OWNER_PW
 
 cd "$SUBSTRATE"
 "$BUNDLE/bin/ate-setup" deploy ate-system \

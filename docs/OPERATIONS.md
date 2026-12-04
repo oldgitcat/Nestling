@@ -80,21 +80,23 @@ startet.
 ```sh
 git -C substrate fetch --depth 1 origin tag vX.Y.Z
 git -C substrate checkout vX.Y.Z
-export ATE_API_POSTGRES_OWNER_CONNECTION_STRING="postgresql://substrate_owner_user:$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.SUBSTRATE_DB_OWNER_PASSWORD}' | base64 -d)@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
-export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_readwrite_user:$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.SUBSTRATE_DB_READWRITE_PASSWORD}' | base64 -d)@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
+export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_user:$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.SUBSTRATE_DB_PASSWORD}' | base64 -d)@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
 cd substrate
 go run ./cmd/ate-setup deploy ate-system \
   --config ../deploy/substrate/install/substrate-install.yaml
 ```
 
 Die Install-Settings liegen als Dokument in
-`deploy/substrate/install/substrate-install.yaml` (reviewbar, versioniert);
-jede Run meldet, woher jeder Wert stammt, und schreibt ihr Resultat ohne
-Secrets als Record nach `~/.cache/ate-setup/installs/`. Connection-Strings
-haben bewusst keinen Flag und gehören nicht in die Datei. Mit beiden gesetzten
-Strings überspringt der Installer das gebündelte PostgreSQL („Skipping bundled
-PostgreSQL: external database configured"); die Rollen provisioniert Substrates
-eigenes `setup.sql` gegen die eigene Instanz (Deployment-Schritt 3). Das
+`deploy/substrate/install/substrate-install.yaml` und nennen nur, was von den
+Installer-Defaults abweicht (reviewbar, versioniert); jede Run meldet, woher
+jeder Wert stammt, und schreibt ihr Resultat ohne Secrets als Record nach
+`~/.cache/ate-setup/installs/`. Connection-Strings haben bewusst keinen Flag
+und gehören nicht in die Datei. Mit gesetztem String überspringt der
+Installer das gebündelte PostgreSQL („Skipping bundled PostgreSQL: external
+database configured"); der Owner-Pool fällt auf denselben String zurück,
+passend zum einzelnen Login (`substrate_user`) aus dem Bootstrap. Die Rollen
+provisioniert Substrates eigenes `setup.sql` gegen die eigene Instanz
+(Deployment-Schritt 3). Das
 kind-Profil bleibt an: Es installiert die In-Cluster-RustFS für Snapshots und
 microVM-Assets und verdrahtet die objectstore-plugin-Sidecars.
 
@@ -230,10 +232,9 @@ Actor-JWT-Injection hinzu. Details unter
 
 ## Secrets und Konfiguration
 
-`nestling-secrets` enthält das PostgreSQL-Passwort der App, die beiden
-Substrate-Logins (`SUBSTRATE_DB_OWNER_PASSWORD`,
-`SUBSTRATE_DB_READWRITE_PASSWORD`, werden beim Substrate-Install zu
-`ATE_API_POSTGRES_*_CONNECTION_STRING`) und den S3-Schlüssel des
+`nestling-secrets` enthält das PostgreSQL-Passwort der App, das
+Substrate-Login (`SUBSTRATE_DB_PASSWORD`, wird beim Substrate-Install zu
+`ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING`) und den S3-Schlüssel des
 RustFS-Benutzers `nestling-app`. Bucket, Policy und Secret werden
 [beim Deployment](../DEPLOYMENT.md#reihenfolge) eingerichtet.
 
@@ -252,13 +253,20 @@ Nestling betreibt sein eigenes PostgreSQL 18 in `nestling`
 Datenbanken:
 
 - `nestling`: Rolle `nestling` (SCRAM über TLS, nur diese Datenbank) für App
-  und DBOS (Schema `dbos`). Der Bootstrap-Login aus dem Image-Init wird nach
-  der Einrichtung demotiert (`11-postgres-bootstrap.sql`).
+  und DBOS (Schema `dbos`). Der Bootstrap (`10-postgres-bootstrap.sql`)
+  legt sie als normale Rolle an; ein Passwort ist nur über das Secret
+  und die SCRAM-Regel erreichbar.
 - `substrate`: Rollen `substrate_owner`/`substrate_readwrite` (NOLOGIN) mit
-  den Logins `substrate_owner_user`/`substrate_readwrite_user`. Rollen,
-  Schema und Grants provisioniert Substrates eigenes `setup.sql` (Schritt 3
-  im [Deployment](../DEPLOYMENT.md#reihenfolge)); der Installer selbst
+  dem einzelnen Login `substrate_user`, Mitglied beider Rollen – der
+  einfache Modus, den Substrate für BYO-Datenbanken vorsieht. Rollen, Schema
+  und Grants provisioniert Substrates eigenes `setup.sql` (Schritt 3 im
+  [Deployment](../DEPLOYMENT.md#reihenfolge)); der Installer selbst
   provisioniert externe Datenbanken nie.
+
+Der Superuser `postgres` aus dem Image-Bootstrap bleibt Superuser –
+PostgreSQL 18 verbietet ohnehin, ihn zu demotieren –, hat aber laut
+`pg_hba.conf` keinen Netzwerkzugang: Der lokale Socket im Pod ist
+vertraut, alle Netzwerk-Logins müssen TLS + SCRAM durchlaufen.
 
 Ein init-Container generiert pro Pod-Start ein selbstsigniertes
 RSA-Zertifikat. Damit funktionieren TLS und SCRAM-Channel-Binding, und das
@@ -281,7 +289,7 @@ kubectl -n nestling scale deploy/nestling-app --replicas=0
 kubectl -n ate-system exec postgres-0 -c postgres -- \
   pg_dump -U nestling -d nestling > /tmp/nestling.sql
 kubectl -n nestling exec -i deploy/nestling-postgres -- \
-  psql -U nestling -d nestling -v ON_ERROR_STOP=1 < /tmp/nestling.sql
+  psql -U postgres -d nestling -v ON_ERROR_STOP=1 < /tmp/nestling.sql
 kubectl -n nestling scale deploy/nestling-app --replicas=1
 ```
 
