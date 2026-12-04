@@ -9,7 +9,9 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: nestling-rustfs
+  # Named after the selected pods (upstream convention: their policies are
+  # `postgres`, `rustfs`, ...), scoped to what it admits.
+  name: rustfs-nestling
   namespace: ate-system
 spec:
   podSelector:

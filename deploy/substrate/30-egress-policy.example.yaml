@@ -1,7 +1,8 @@
-# Template for the egress policy of one Nestling job actor. The application
-# generates this per actor (`nestling/substrate.py::_egress_policy`) and
-# applies it before the actor is resumed:
+# Example (never applied) of the egress policy of one Nestling job actor. The
+# application generates this per actor (`nestling/substrate.py::_egress_policy`)
+# and applies it before the actor is resumed:
 #   kubectl ate create egress-policy <actor> -a nestling -f ...
+# A test locks header name, audience and expiry to the adapter constants.
 #
 # Default: the model endpoint is agentgateway, reached over plain HTTP inside
 # the cluster. Only that one host and port are reachable. agentgateway adds the

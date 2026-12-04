@@ -276,8 +276,9 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   `NESTLING_MODEL_ID`; der App-Code bleibt provider-agnostisch.
 - agentgateway muss laufen; ohne Gateway schlagen Jobs fehl.
 - Die agentgateway-JWT-Policy enthält den öffentlichen JWKS des
-  Substrate-IdP als Inline-Snapshot. Nach einer Actor-JWT-Schlüsselrotation
-  muss er aktualisiert werden. Ältere Runner-Templates ohne den
+  Substrate-IdP als Inline-Snapshot; der CronJob `agentgateway-jwks-sync`
+  hält ihn stündlich aktuell (nach einer Rotation sofort auslösbar). Ältere
+  Runner-Templates ohne den
   Actor-Platzhalter bekommen unter `Strict` `401`; der Betrieb bleibt
   `Strict`, ein Rollback braucht ein kompatibles Runner-Image.
 - Genau eine App-Replica, weil der Cleanup-Reaper nicht doppelt laufen darf.

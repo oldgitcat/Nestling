@@ -115,8 +115,7 @@ Nach einem Reinstall oder Teardown wieder anwenden:
   PostgreSQL bleiben erhalten; nichts neu anlegen.
 - `deploy/observability/jaeger` (2.20.0-Pin) und den Collector-Override
   anwenden; den zusätzlichen Prometheus wie unten beschrieben entfernen.
-- Den Inline-JWKS in `deploy/agentgateway/20-tracing.yaml` aus
-  `https://idp.ate-system.svc/openid/v1/jwks` aktualisieren; der IdP erzeugt
+- Den CronJob `agentgateway-jwks-sync` einmal sofort auslösen; der IdP erzeugt
   beim Neuaufbau neue Schlüssel.
 - Nestling-Atespace, WorkerPools und ActorTemplates neu anlegen und die
   GOLDEN TAGs abwarten.
@@ -225,7 +224,7 @@ kubectl ate get actor-template -a nestling   # GOLDEN TAG muss erscheinen
 ```
 
 Die Egress-Policy wird **pro Job-Actor** von der Anwendung gesetzt
-(`deploy/substrate/30-egress-policy.yaml` ist die Vorlage): nur der Host des
+(`deploy/substrate/30-egress-policy.example.yaml` ist die Vorlage): nur der Host des
 Modellendpunkts auf dessen Port, sonst nichts. Für agentgateway kommt die
 Actor-JWT-Injection hinzu. Details unter
 [Modellzugriff](#modellzugriff-über-agentgateway).
@@ -384,11 +383,21 @@ Jeder LLM-Aufruf ist an das Substrate-Actor-JWT gebunden:
 - Ohne gültiges Token antwortet das Gateway mit `401`.
 
 Die Policy steht in `deploy/agentgateway/20-tracing.yaml`. Der Inline-JWKS ist
-ein öffentlicher Schlüsselsatz, aber ein **Snapshot**: Auf einem neuen Cluster
-muss er aus `https://idp.ate-system.svc/openid/v1/jwks` übernommen werden, und
-nach einer Rotation der Actor-JWT-Schlüssel (`kubectl ate admin ...
-actor-id-jwt-pool`) muss er aktualisiert werden. Sonst schlagen neue Jobs mit
-`401` fehl.
+ein öffentlicher Schlüsselsatz, aber ein Snapshot. Der CronJob
+`agentgateway-jwks-sync` (`deploy/agentgateway/30-jwks-sync.yaml`) hält ihn
+stündlich aktuell: Er holt das Dokument über den API-Service-Proxy (der
+API-Server vertraut dem IdP-Zertifikat schon) und ersetzt genau das
+`jwks.inline`-Feld der Policy. Auf einem neuen Cluster oder nach einer
+Rotation der Actor-JWT-Schlüssel (`kubectl ate admin ...
+actor-id-jwt-pool`) einmal sofort auslösen, statt auf die nächste
+Stunde zu warten:
+
+```sh
+kubectl -n agentgateway-system create job --from=cronjob/agentgateway-jwks-sync \
+  jwks-sync-initial
+```
+
+Bis der Sync gelaufen ist, schlagen neue Jobs mit `401` fehl.
 
 **Rollback:** Ältere Runner-Templates senden den Platzhalter-Header nicht.
 Unter `Strict` bekommen sie `401`. Der Betrieb bleibt immer `Strict`; ein
@@ -875,9 +884,10 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   anderer Provider braucht ein neues `AgentgatewayModel` und den passenden
   `NESTLING_MODEL_ID`; die App bleibt provider-agnostisch.
 - **Actor-JWT-Inline-JWKS**: `deploy/agentgateway/20-tracing.yaml` enthält den
-  öffentlichen JWKS des Substrate-IdP als Snapshot. Nach einer Rotation der
-  Actor-JWT-Schlüssel muss er aktualisiert werden, sonst antwortet das Gateway
-  mit `401`. Ältere Runner-Templates ohne den Actor-Platzhalter sind unter
+  öffentlichen JWKS des Substrate-IdP als Snapshot; der CronJob
+  `agentgateway-jwks-sync` (`deploy/agentgateway/30-jwks-sync.yaml`) ersetzt
+  das Feld stündlich und lässt sich nach einer Schlüssel-Rotation sofort
+  auslösen. Ältere Runner-Templates ohne den Actor-Platzhalter sind unter
   `Strict` ebenfalls nicht kompatibel.
 - **Provider-Secret nur im Gateway-Namespace**: Im Beispiel liegt
   `openrouter-api-key` in `agentgateway-system`; bei einem anderen Provider

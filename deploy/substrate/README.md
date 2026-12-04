@@ -24,7 +24,7 @@ kubectl ate get actor-template -a nestling
   Das vorherige Template sendet den `X-Nestling-Actor`-Platzhalter nicht; unter
   der `Strict`-JWT-Policy bekommt es `401`. Der Betrieb bleibt `Strict`; ein
   Rollback braucht ein Runner-Image, das den Actor-Header sendet.
-- `30-egress-policy.yaml` ist die Vorlage. Die App erzeugt pro Job eine eigene
+- `30-egress-policy.example.yaml` ist das Beispiel (wird nie angewendet). Die App erzeugt pro Job eine eigene
   Policy mit dem Modell-Host als einzigem Ziel und Actor-JWT-Injection.
 - Das Substrate-Install selbst beschreibt
   `install/substrate-install.yaml`; die Verbindung zur eigenen Datenbank

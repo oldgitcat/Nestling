@@ -1,0 +1,109 @@
+# Keep the inline JWKS of the tracing policy (20-tracing.yaml) in sync with
+# the Substrate IdP. The IdP mints new actor-JWT keys on a fresh install and
+# on key rotation; a stale inline snapshot makes every job fail with 401.
+#
+# agentgateway 1.7 can fetch a remote JWKS, but jwks.remote has no CA
+# settings and the gateway pod would have to trust the IdP's service DNS
+# certificate. The Kubernetes API server already holds that trust, so this
+# sync fetches through the API service proxy - the same path the manual
+# fetch used - and replaces exactly the inline leaf of the policy.
+#
+# Runs hourly. On a fresh install or after an actor-JWT key rotation, run it
+# once immediately:
+#
+#   kubectl -n agentgateway-system create job --from=cronjob/agentgateway-jwks-sync \
+#     jwks-sync-initial
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: agentgateway-system
+---
+# Fetch the IdP's public JWKS through the API service proxy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: ate-system
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["https:idp:https"]
+    verbs: ["get"]
+---
+# Replace only the inline JWKS leaf of the tracing policy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: agentgateway-system
+rules:
+  - apiGroups: ["agentgateway.dev"]
+    resources: ["agentgatewaypolicies"]
+    resourceNames: ["tracing"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: ate-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentgateway-jwks-sync
+subjects:
+  - kind: ServiceAccount
+    name: agentgateway-jwks-sync
+    namespace: agentgateway-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: agentgateway-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentgateway-jwks-sync
+subjects:
+  - kind: ServiceAccount
+    name: agentgateway-jwks-sync
+    namespace: agentgateway-system
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: agentgateway-jwks-sync
+  namespace: agentgateway-system
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          serviceAccountName: agentgateway-jwks-sync
+          restartPolicy: Never
+          containers:
+            - name: sync
+              image: alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  JWKS=$(kubectl get --raw \
+                    '/api/v1/namespaces/ate-system/services/https:idp:https/proxy/openid/v1/jwks' \
+                    | tr -d '\n\r\t')
+                  # Fail closed: never write a non-JWKS answer into the policy.
+                  case "$JWKS" in *'"keys"'*) ;; *)
+                    echo "answer is not a JWKS document" >&2; exit 1;; esac
+                  ESCAPED=$(printf '%s' "$JWKS" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                  kubectl -n agentgateway-system patch agentgatewaypolicy/tracing \
+                    --type=json \
+                    -p "[{\"op\":\"replace\",\"path\":\"/spec/traffic/jwtAuthentication/providers/0/jwks/inline\",\"value\":\"$ESCAPED\"}]"
+                  echo "jwks synced"

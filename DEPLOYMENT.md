@@ -160,12 +160,16 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 
 5. Modell-Proxy:
 
-   Auf einem neuen Cluster den öffentlichen JWKS abrufen und **vor** dem
-   Anwenden in `deploy/agentgateway/20-tracing.yaml` unter `jwks.inline`
-   eintragen. Das Gateway verwendet ihn, um die Actor-JWTs zu prüfen:
+   `deploy/agentgateway/20-tracing.yaml` prüft Actor-JWTs gegen einen
+   Inline-JWKS des Substrate-IdP. Der eingefrorene Snapshot passt zum
+   dokumentierten Beispiel-Cluster; der CronJob `agentgateway-jwks-sync`
+   (`deploy/agentgateway/30-jwks-sync.yaml`) hält das Feld auf jedem anderen
+   Cluster oder nach einer Schlüssel-Rotation aktuell. Nach dem Anwenden
+   einmal sofort auslösen:
 
    ```sh
-   kubectl get --raw '/api/v1/namespaces/ate-system/services/https:idp:https/proxy/openid/v1/jwks'
+   kubectl -n agentgateway-system create job --from=cronjob/agentgateway-jwks-sync \
+     jwks-sync-initial
    ```
 
    ```sh

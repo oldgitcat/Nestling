@@ -21,3 +21,4 @@ resources:
   - 00-gateway.yaml
   - 10-openrouter.yaml
   - 20-tracing.yaml
+  - 30-jwks-sync.yaml

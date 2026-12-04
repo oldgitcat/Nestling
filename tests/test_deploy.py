@@ -211,6 +211,67 @@ def test_rustfs_policy_is_bucket_scoped():
     assert all("arn:aws:s3:::nestling" in resource for resource in resources)
 
 
+def test_jwks_sync_cronjob_keeps_the_inline_snapshot_current():
+    documents = _load_all(ROOT / "deploy/agentgateway/30-jwks-sync.yaml")
+    cronjob = next(doc for doc in documents if doc.get("kind") == "CronJob")
+    container = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+
+    assert "@sha256:" in container["image"]
+    assert (
+        cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["serviceAccountName"]
+        == "agentgateway-jwks-sync"
+    )
+
+    script = container["args"][0]
+    assert "services/https:idp:https/proxy/openid/v1/jwks" in script
+    # Fail closed: never write a non-JWKS answer into the policy.
+    assert '"keys"' in script
+    # Replace exactly the inline leaf, nothing else in the policy.
+    assert "providers/0/jwks/inline" in script
+    assert "20-tracing.yaml" not in script
+
+    # RBAC is scoped to the one service proxy and the one policy leaf.
+    roles = {
+        (doc["metadata"]["namespace"], doc["metadata"]["name"]): doc
+        for doc in documents
+        if doc.get("kind") == "Role"
+    }
+    ate_role = roles[("ate-system", "agentgateway-jwks-sync")]
+    assert ate_role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["services/proxy"],
+            "resourceNames": ["https:idp:https"],
+            "verbs": ["get"],
+        }
+    ]
+    gw_role = roles[("agentgateway-system", "agentgateway-jwks-sync")]
+    assert gw_role["rules"][0]["resourceNames"] == ["tracing"]
+
+    # The sync deploys with the rest of the agentgateway objects.
+    kustomization = _load(ROOT / "deploy/agentgateway/kustomization.yaml")
+    assert "30-jwks-sync.yaml" in kustomization["resources"]
+
+
+def test_egress_example_matches_adapter_constants():
+    from nestling.substrate import (
+        ACTOR_JWT_AUDIENCE,
+        ACTOR_JWT_HEADER,
+        ACTOR_JWT_SECONDS,
+    )
+
+    example = (ROOT / "deploy/substrate/30-egress-policy.example.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert f"- header: {ACTOR_JWT_HEADER}" in example
+    assert f"- {ACTOR_JWT_AUDIENCE}" in example
+    assert f"expirationSeconds: {ACTOR_JWT_SECONDS}" in example
+
+    tracing = (ROOT / "deploy/agentgateway/20-tracing.yaml").read_text(encoding="utf-8")
+    assert f"name: {ACTOR_JWT_HEADER}" in tracing
+    assert f"- {ACTOR_JWT_AUDIENCE}" in tracing
+
+
 def test_rustfs_iam_job_provisions_bucket_user_and_policy():
     documents = _load_all(ROOT / "deploy/substrate/42-rustfs-iam.yaml")
     job = next(doc for doc in documents if doc.get("kind") == "Job")
