@@ -154,7 +154,7 @@ Release-Set, nicht für Nestling.
 
 | Zweck | Image |
 |---|---|
-| Substrate-Postgres | `postgres:18-alpine@sha256:9a8afca5…` |
+| PostgreSQL (eigenes Deployment, `deploy/infra`) | `postgres:18@sha256:64c8b0d3…` (Debian; enthält openssl für den TLS-Init) |
 | RustFS (Substrate + Nestling-Bucket) | `rustfs/rustfs:1.0.3@sha256:9ca95595…` |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6…` |
 | Jaeger (Substrate) | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
@@ -272,7 +272,7 @@ mirror() {
   skopeo copy --all "docker://$src" "oci-archive:$BUNDLE/images/$dst.tar"
 }
 
-mirror docker.io/library/postgres:18-alpine postgres-18-alpine
+mirror docker.io/library/postgres:18 postgres-18
 mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
@@ -461,7 +461,7 @@ copy() {
 }
 
 # Drittanbieter
-copy postgres-18-alpine library/postgres:18-alpine
+copy postgres-18 library/postgres:18
 copy rustfs-1.0.3 library/rustfs:1.0.3
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
@@ -572,6 +572,8 @@ sed -i "s#ghcr.io/agent-substrate/substrate/ateworker-microvm@sha256:[0-9a-f]*#$
   deploy/substrate/10-worker-pool.yaml deploy/substrate/11-worker-pool-rea.yaml
 
 # Nestling-Drittanbieter
+sed -i "s#postgres:18@sha256:[0-9a-f]*#$REGISTRY/library/postgres:18@sha256:<POSTGRES_DIGEST>#g" \
+  deploy/infra/00-postgres.yaml
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
   deploy/observability/10-lgtm.yaml
 sed -i "s#caddy:2.10.2-alpine@sha256:[0-9a-f]*#$REGISTRY/library/caddy:2.10.2-alpine@sha256:<CADDY_DIGEST>#" \
@@ -586,8 +588,9 @@ die Pfade aus Abschnitt 5.1; die Digests bleiben erhalten:
 ```sh
 cd "$SUBSTRATE"
 
-sed -i "s#postgres:18-alpine@#$REGISTRY/library/postgres:18-alpine@#g" \
-  $(grep -Rl 'postgres:18-alpine@' manifests)
+# Das gebündelte PostgreSQL wird mit gesetzten Connection-Strings nicht
+# installiert; ein postgres-Image in den Substrate-Manifesten wird nicht
+# gezogen.
 sed -i "s#rustfs/rustfs:1.0.3@#$REGISTRY/library/rustfs:1.0.3@#g" \
   $(grep -Rl 'rustfs/rustfs:1.0.3@' manifests)
 sed -i "s#otel/opentelemetry-collector-contrib:0.163.2@#$REGISTRY/otel/opentelemetry-collector-contrib:0.163.2@#g" \
@@ -614,16 +617,16 @@ grep -RIn 'localhost:5001\|ghcr.io/agent-substrate\|image: postgres:\|image: rus
 Es sollten nur noch interne Registry-Referenzen übrig bleiben. Einzelne
 Treffer in Kommentaren sind unkritisch.
 
-**Digests prüfen:** Die Substrate-Manifeste pinnen Images per `sha256`. Wenn
-der Upstream-Tag inzwischen auf einen anderen Digest zeigt (z. B. bei
-`postgres:18-alpine`), bleibt der alte Digest im Manifest stehen und der Pull
-schlägt mit `not found` fehl. Spiegle in diesem Fall exakt den gepinnten
-Digest:
+**Digests prüfen:** Die Manifeste pinnen Images per `sha256`. Wenn der
+Upstream-Tag inzwischen auf einen anderen Digest zeigt (z. B. bei
+`postgres:18` in `deploy/infra`), bleibt der alte Digest im Manifest stehen
+und der Pull schlägt mit `not found` fehl. Spiegle in diesem Fall exakt den
+gepinnten Digest:
 
 ```sh
 skopeo copy --all \
   "docker://docker.io/library/postgres@sha256:<PINNED_DIGEST>" \
-  "docker://$REGISTRY/library/postgres:18-alpine"
+  "docker://$REGISTRY/library/postgres:18"
 ```
 
 Oder ersetze im `sed` auch den Digest durch den Wert aus
@@ -641,6 +644,10 @@ Voraussetzungen auf der Air-Gap-Seite:
   läuft.
 - Bei kind: Docker ist vorhanden, und das Image `amazon/aws-cli:2.38.5` ist
   lokal geladen (das erledigt der Installer sonst per Pull).
+- Nestlings eigenes PostgreSQL ist bereitgestellt und gebootstrapped
+  (Abschnitt 9.1): Der Installer überspringt das gebündelte PostgreSQL und
+  verbindet sich mit den beiden Connection-Strings unten als externe
+  Datenbank.
 
 `ate-setup` liest seine Manifeste relativ zum Repo-Root. Deshalb immer aus
 `$SUBSTRATE` heraus starten.
@@ -671,7 +678,19 @@ images:
   tag: v1.0.1
 storage:
   bucketName: ate-snapshots
+ateapi:
+  postgres:
+    schema: substrate
 EOF
+
+# Connection-Strings aus dem Secret (kein Flag, bewusst nur über die Umwelt):
+OWNER_PW=$(kubectl -n nestling get secret nestling-secrets \
+  -o jsonpath='{.data.SUBSTRATE_DB_OWNER_PASSWORD}' | base64 -d)
+RW_PW=$(kubectl -n nestling get secret nestling-secrets \
+  -o jsonpath='{.data.SUBSTRATE_DB_READWRITE_PASSWORD}' | base64 -d)
+export ATE_API_POSTGRES_OWNER_CONNECTION_STRING="postgresql://substrate_owner_user:${OWNER_PW}@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
+export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_readwrite_user:${RW_PW}@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
+unset OWNER_PW RW_PW
 
 cd "$SUBSTRATE"
 "$BUNDLE/bin/ate-setup" deploy ate-system \
@@ -719,6 +738,10 @@ cd "$SUBSTRATE"
 "$BUNDLE/bin/ate-setup" deploy ate-system \
   --config "$BASE/substrate-install.yaml"
 ```
+
+Auch hier die `ATE_API_POSTGRES_*_CONNECTION_STRING` aus Variante A setzen;
+ohne sie installiert der Installer das gebündelte PostgreSQL mit in den
+Cluster.
 
 Hier erwartet der Substrate-Installer für die MicroVM-Assets **GCS**:
 `gcloud` muss vorhanden sein, und die Assets werden nach
@@ -871,9 +894,11 @@ kubectl apply -f "$NESTLING/deploy/core/00-namespace.yaml"
 ```
 
 Vom Verzeichnis `$NESTLING` aus die Schritte für **Secrets und
-RustFS-Zugang** sowie den **PostgreSQL-Zugang** in
+RustFS-Zugang** sowie **Eigenes PostgreSQL** in
 [DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge) ausführen. Bucket, Benutzer und
-Policy legt `rc` einmalig an; die App braucht keinen Admin-Zugang.
+Policy legt `rc` einmalig an; die App braucht keinen Admin-Zugang. Das
+PostgreSQL muss **vor** Abschnitt 7.1 stehen: Substrate verbindet sich als
+externe Datenbank damit.
 
 ### 9.2 WorkerPool und ActorTemplate
 
@@ -904,8 +929,9 @@ kubectl -n otel-system delete deployment/prometheus service/prometheus --ignore-
 ### 9.4 Image-Pull-Secrets
 
 Falls die interne Registry Auth verlangt, ergänze `imagePullSecrets` in den
-Deployments für App und LGTM (Postgres und RustFS liegen in `ate-system`). Für `WorkerPool`/`atelet`
-müssen die Nodes bzw. containerd die Images ziehen können.
+Deployments für App, PostgreSQL und LGTM (RustFS liegt in `ate-system`). Für
+`WorkerPool`/`atelet` müssen die Nodes bzw. containerd die Images ziehen
+können.
 
 ## 10. Smoke-Test
 

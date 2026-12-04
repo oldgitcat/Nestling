@@ -1,0 +1,47 @@
+# Substrate installation, as a document the operator owns.
+#
+#   cd substrate
+#   export ATE_API_POSTGRES_OWNER_CONNECTION_STRING='postgresql://substrate_owner_user:...@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require'
+#   export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING='postgresql://substrate_readwrite_user:...@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require'
+#   go run ./cmd/ate-setup deploy ate-system --config ../deploy/substrate/install/substrate-install.yaml
+#
+# Every setting can equally be a flag or an environment variable; the file
+# outranks the environment, a flag outranks both. Unrecognized keys are
+# rejected, and every run reports where each value came from. Connection
+# strings have no flag on purpose and do not belong in a committed file.
+#
+# With both connection strings set, the installer skips its bundled dev
+# PostgreSQL entirely ("Skipping bundled PostgreSQL: external database
+# configured") and ate-api-server connects to Nestling's own instance.
+apiVersion: install.ate.dev/v1alpha1
+kind: SubstrateInstall
+
+# The kind profile stays on: it installs the in-cluster rustfs that holds
+# the ate-snapshots bucket and the microVM sandbox assets, wires the
+# objectstore-plugin sidecars to it, and points OTLP at the local collector.
+# MicroVM asset staging is only implemented for this profile (or GKE).
+kindCluster:
+  enabled: true
+  name: kind
+
+namespace: ate-system
+
+# Release images instead of a local ko build. Update together with the
+# pinned checkout (git -C substrate checkout vX.Y.Z) and bin/kubectl-ate.
+images:
+  repo: ghcr.io/agent-substrate/substrate
+  tag: v1.0.1
+
+# Egress credential provider and router ingress as in the upstream quickstart.
+atenet:
+  egress:
+    credentialProvider: '{"name":"k8s.io"}'
+ingressAllowedSPIFFEIDs:
+  - spiffe://cluster.local/ns/ate-system/sa/atenet-client
+
+# Roles and schema match the installer defaults and the bootstrap SQL
+# (substrate_owner / substrate_readwrite, schema substrate in database
+# substrate on nestling-postgres).
+ateapi:
+  postgres:
+    schema: substrate

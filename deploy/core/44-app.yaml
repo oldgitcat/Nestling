@@ -42,13 +42,13 @@ spec:
                 secretKeyRef:
                   name: nestling-secrets
                   key: POSTGRES_PASSWORD
-            # libpq cannot hash the Ed25519-signed server certificate for SCRAM
-            # channel binding, so the connection disables it. SCRAM itself and
-            # TLS stay on.
+            # Own PostgreSQL (deploy/infra/00-postgres.yaml) with a
+            # self-signed RSA certificate: TLS and SCRAM channel binding both
+            # work, no disable needed.
             - name: NESTLING_POSTGRES_URL
-              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres.ate-system.svc.cluster.local:5432/nestling?sslmode=require&channel_binding=disable"
+              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@nestling-postgres.nestling.svc.cluster.local:5432/nestling?sslmode=require"
             - name: NESTLING_DBOS_SYSTEM_DATABASE_URL
-              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@postgres.ate-system.svc.cluster.local:5432/nestling?sslmode=require&channel_binding=disable"
+              value: "postgresql://nestling:$(POSTGRES_PASSWORD)@nestling-postgres.nestling.svc.cluster.local:5432/nestling?sslmode=require"
             - name: NESTLING_S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

@@ -5,6 +5,11 @@ Die Befehle laufen vom Nestling-Repo-Root in Bash. Vorausgesetzt sind der richti
 und die in den Manifesten referenzierten Images. Ohne Internetzugang siehe
 [docs/AIRGAPPED.md](docs/AIRGAPPED.md).
 
+Auf einem frischen Cluster Schritt 3 (eigenes PostgreSQL) **vor** der
+Substrate-Installation ausführen: Substrate verbindet sich als externe
+Datenbank damit
+([Betriebsanleitung, Substrate-Release](docs/OPERATIONS.md#substrate-release)).
+
 ## Images bauen
 
 Für einen App-Build muss `bin/kubectl-ate` ein ausführbares **Linux**-Binary
@@ -59,14 +64,17 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 
 2. **Secrets und RustFS-Zugang**:
 
-   Auf einer frischen Installation das App-Secret mit DB-Passwort und einem
+   Auf einer frischen Installation das App-Secret mit DB-Passwörtern und einem
    zufälligen S3-Schlüssel anlegen. Auf einem bestehenden Cluster unverändert
-   lassen:
+   lassen, aber die zwei Substrate-Schlüssel ergänzen, falls sie noch fehlen
+   (sehen in `deploy/examples/secret.example.yaml` nach):
 
    ```sh
    S3_SECRET_KEY=$(openssl rand -hex 32)
    kubectl -n nestling create secret generic nestling-secrets \
      --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+     --from-literal=SUBSTRATE_DB_OWNER_PASSWORD="$(openssl rand -hex 16)" \
+     --from-literal=SUBSTRATE_DB_READWRITE_PASSWORD="$(openssl rand -hex 16)" \
      --from-literal=S3_ACCESS_KEY=nestling-app \
      --from-literal=S3_SECRET_KEY="$S3_SECRET_KEY"
    unset S3_SECRET_KEY
@@ -109,23 +117,49 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    Bucket existiert; sie legt weder Buckets an noch darf sie `ate-snapshots`
    lesen. Bei einem RustFS-Wipe dieselben Befehle erneut ausführen.
 
-3. Datenbank und Netzwerkzugang:
+3. **Eigenes PostgreSQL**:
 
-   Nestling nutzt Substrates PostgreSQL und RustFS in `ate-system`. Der
-   Datenbank-Zugang wird einmalig eingerichtet (Details in
-   [der Betriebsanleitung](docs/OPERATIONS.md#postgresql)):
+   Nestling betreibt sein eigenes PostgreSQL in `nestling`
+   (`deploy/infra/00-postgres.yaml`); Substrate verbindet sich als externe
+   Datenbank und der Installer überspringt sein gebündeltes Dev-PostgreSQL.
+   Server und Rollen zuerst anlegen, **danach** Substrate installieren
+   ([Betriebsanleitung](docs/OPERATIONS.md#substrate-release)):
 
    ```sh
-   kubectl apply --server-side --field-manager=nestling-postgres --force-conflicts \
-     -f deploy/substrate/40-postgres-nestling.yaml
-   PW=$(kubectl -n nestling get secret nestling-secrets \
-     -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
-   kubectl -n ate-system exec -i postgres-0 -c postgres -- \
-     psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" \
-     < deploy/substrate/postgres-nestling.sql
+   kubectl apply -f deploy/infra/00-postgres.yaml
+   kubectl -n nestling rollout status deployment/nestling-postgres
 
-   unset PW
+   # Datenbank für Substrates Control-Plane:
+   cat deploy/infra/10-postgres-bootstrap.sql | kubectl -n nestling exec -i \
+     deploy/nestling-postgres -- psql -U nestling -d postgres -v ON_ERROR_STOP=1
+
+   # Rollen, Schema und Grants – Substrates eigenes setup.sql:
+   OWNER_PW=$(kubectl -n nestling get secret nestling-secrets \
+     -o jsonpath='{.data.SUBSTRATE_DB_OWNER_PASSWORD}' | base64 -d)
+   RW_PW=$(kubectl -n nestling get secret nestling-secrets \
+     -o jsonpath='{.data.SUBSTRATE_DB_READWRITE_PASSWORD}' | base64 -d)
+   cat substrate/pkg/postgressetup/setup.sql | kubectl -n nestling exec -i \
+     deploy/nestling-postgres -- psql -U nestling -d substrate \
+     -v ON_ERROR_STOP=1 \
+     -v substrate_schema=substrate \
+     -v substrate_owner_role=substrate_owner \
+     -v substrate_owner_user=substrate_owner_user \
+     -v substrate_owner_password="$OWNER_PW" \
+     -v substrate_readwrite_role=substrate_readwrite \
+     -v substrate_readwrite_user=substrate_readwrite_user \
+     -v substrate_readwrite_password="$RW_PW"
+
+   # Bootstrap-Login demotieren, sonst bliebe die App ein Superuser:
+   cat deploy/infra/11-postgres-bootstrap.sql | kubectl -n nestling exec -i \
+     deploy/nestling-postgres -- psql -U nestling -d postgres -v ON_ERROR_STOP=1
+   unset OWNER_PW RW_PW
    ```
+
+   Der Bootstrap läuft einmal pro frischem Volume; ein erneuter Lauf schlägt
+   bewusst fehl. Die App-Datenbank `nestling` legt das Deployment automatisch
+   an. Bestehende Daten aus Substrates gebündeltem PostgreSQL einmalig
+   umziehen (siehe
+   [Betriebsanleitung](docs/OPERATIONS.md#postgresql)).
 
 4. Substrate-Ressourcen:
 

@@ -57,7 +57,7 @@ keinen Ingress und keine Mandantentrennung. Der direkte App-Service
 | Runner-Image | `python:3.12-slim` + goose 1.60.2 (stdlib-Runner) |
 | goose | 1.60.2, Provider `openai` gegen einen OpenAI-kompatiblen Endpunkt |
 | DBOS Transact | 3.6.0 |
-| PostgreSQL | 18 (alpine, in `ate-system`; eigene Datenbank für Nestling) |
+| PostgreSQL | 18 (Debian, eigenes Deployment `nestling-postgres` in `nestling`; Substrate nutzt sie als externe Datenbank) |
 | RustFS | 1.0.3 |
 | App | Python 3.12 im Container, FastAPI 0.165, psycopg 3.3.9, boto3 1.44.7 |
 | Modellendpunkt | agentgateway v1.7.0; Beispiel OpenRouter, Modell/Provider im `AgentgatewayModel` konfigurierbar |
@@ -69,34 +69,47 @@ keinen Ingress und keine Mandantentrennung. Der direkte App-Service
 
 Der Cluster läuft mit dem Release **v1.0.1** aus den veröffentlichten Images
 (`ghcr.io/agent-substrate/substrate/<image>:v1.0.1`, `linux/amd64` und
-`linux/arm64`). Ein Upgrade baut keine Images lokal:
+`linux/arm64`). Ein Upgrade baut keine Images lokal. Vorher `images.tag` in
+`deploy/substrate/install/substrate-install.yaml` auf das neue Release
+setzen. Auf einem frischen Cluster vorher das eigene PostgreSQL
+bereitstellen und bootstrappen (Schritt 3 im
+[Deployment](../DEPLOYMENT.md#reihenfolge)): Substrate verbindet sich als
+externe Datenbank und braucht Rollen und Grants, bevor `ate-api-server`
+startet.
 
 ```sh
 git -C substrate fetch --depth 1 origin tag vX.Y.Z
 git -C substrate checkout vX.Y.Z
+export ATE_API_POSTGRES_OWNER_CONNECTION_STRING="postgresql://substrate_owner_user:$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.SUBSTRATE_DB_OWNER_PASSWORD}' | base64 -d)@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
+export ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="postgresql://substrate_readwrite_user:$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.SUBSTRATE_DB_READWRITE_PASSWORD}' | base64 -d)@nestling-postgres.nestling.svc.cluster.local:5432/substrate?sslmode=require"
 cd substrate
-go run ./cmd/ate-setup --kind deploy ate-system \
-  --credential-provider='{"name":"k8s.io"}' \
-  --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client \
-  --image-repo ghcr.io/agent-substrate/substrate \
-  --image-tag vX.Y.Z
+go run ./cmd/ate-setup deploy ate-system \
+  --config ../deploy/substrate/install/substrate-install.yaml
 ```
 
-Die Manifeste kommen weiter aus dem Tag-Checkout; `--image-repo` überspringt
-nur den `ko`-Build und den Push nach `localhost:5001`. `ate-setup` selbst wird
-aus dem Checkout gestartet (`go run`), das Release liefert dafür nur
-`kubectl-ate`. Dessen Linux-Binary gehört nach `bin/kubectl-ate`, weil das
-App-Image es einbettet.
+Die Install-Settings liegen als Dokument in
+`deploy/substrate/install/substrate-install.yaml` (reviewbar, versioniert);
+jede Run meldet, woher jeder Wert stammt, und schreibt ihr Resultat ohne
+Secrets als Record nach `~/.cache/ate-setup/installs/`. Connection-Strings
+haben bewusst keinen Flag und gehören nicht in die Datei. Mit beiden gesetzten
+Strings überspringt der Installer das gebündelte PostgreSQL („Skipping bundled
+PostgreSQL: external database configured"); die Rollen provisioniert Substrates
+eigenes `setup.sql` gegen die eigene Instanz (Deployment-Schritt 3). Das
+kind-Profil bleibt an: Es installiert die In-Cluster-RustFS für Snapshots und
+microVM-Assets und verdrahtet die objectstore-plugin-Sidecars.
+
+Die Manifeste kommen weiter aus dem Tag-Checkout; `images.repo`/`images.tag` im
+Dokument überspringen nur den `ko`-Build und den Push nach `localhost:5001`.
+`ate-setup` selbst wird aus dem Checkout gestartet (`go run`), das Release
+liefert dafür nur `kubectl-ate`. Dessen Linux-Binary gehört nach
+`bin/kubectl-ate`, weil das App-Image es einbettet.
 
 Nach einem Reinstall oder Teardown wieder anwenden:
 
-- `deploy/substrate/40-postgres-nestling.yaml` (`pg_hba.conf` +
-  NetworkPolicy), danach Rolle/Datenbank per
-  `deploy/substrate/postgres-nestling.sql` anlegen und die vorher gesicherte
-  Nestling-DB zurückspielen.
 - Den RustFS-Bucket, den Benutzer `nestling-app` und dessen Bucket-Policy
   gemäß [Deployment](../DEPLOYMENT.md#reihenfolge) einrichten und die
-  gesicherten Artefakte zurückspielen.
+  gesicherten Artefakte zurückspielen. Rollen und Datenbanken in der eigenen
+  PostgreSQL bleiben erhalten; nichts neu anlegen.
 - `deploy/observability/jaeger` (2.20.0-Pin) und den Collector-Override
   anwenden; den zusätzlichen Prometheus wie unten beschrieben entfernen.
 - Den Inline-JWKS in `deploy/agentgateway/20-tracing.yaml` aus
@@ -105,11 +118,11 @@ Nach einem Reinstall oder Teardown wieder anwenden:
 - Nestling-Atespace, WorkerPools und ActorTemplates neu anlegen und die
   GOLDEN TAGs abwarten.
 
-Ein kompletter Teardown (`ate-setup --kind delete all`) löscht `ate-system`
-inklusive PostgreSQL-PVC und RustFS. Der Namespace `nestling` (Secrets)
-und `telemetry` bleiben bestehen. Vorher die Nestling-DB mit `pg_dump` und
-den Bucket `nestling` aus RustFS sichern, weil die Job-Dateien jetzt dort
-liegen.
+Ein kompletter Teardown (`ate-setup delete all`) löscht `ate-system`
+inklusive RustFS mit **beiden** Buckets (`ate-snapshots`, `nestling`); vorher
+den Bucket `nestling` aus RustFS sichern, weil die Job-Dateien dort liegen.
+Das eigene PostgreSQL in `nestling` (PVC `nestling-postgres-data`) bleibt mit
+allen Daten erhalten.
 
 ## Voraussetzungen
 
@@ -216,8 +229,11 @@ Actor-JWT-Injection hinzu. Details unter
 
 ## Secrets und Konfiguration
 
-`nestling-secrets` enthält das PostgreSQL-Passwort und den S3-Schlüssel
-des RustFS-Benutzers `nestling-app`. Bucket, Policy und Secret werden
+`nestling-secrets` enthält das PostgreSQL-Passwort der App, die beiden
+Substrate-Logins (`SUBSTRATE_DB_OWNER_PASSWORD`,
+`SUBSTRATE_DB_READWRITE_PASSWORD`, werden beim Substrate-Install zu
+`ATE_API_POSTGRES_*_CONNECTION_STRING`) und den S3-Schlüssel des
+RustFS-Benutzers `nestling-app`. Bucket, Policy und Secret werden
 [beim Deployment](../DEPLOYMENT.md#reihenfolge) eingerichtet.
 
 Der Modellschlüssel liegt **nicht** hier, sondern in
@@ -230,38 +246,42 @@ Shell-History gelandet ist, bei OpenRouter rotieren und das Secret neu setzen.
 
 ### PostgreSQL
 
-Nestling nutzt Substrates PostgreSQL in `ate-system` mit eigener Rolle und
-Datenbank. Zuerst die partielle Konfiguration anwenden (ergänzt
-`pg_hba.conf` und öffnet die NetworkPolicy), dann Rolle und Datenbank
-anlegen:
+Nestling betreibt sein eigenes PostgreSQL 18 in `nestling`
+(`deploy/infra/00-postgres.yaml`, Deployment `nestling-postgres`) mit zwei
+Datenbanken:
+
+- `nestling`: Rolle `nestling` (SCRAM über TLS, nur diese Datenbank) für App
+  und DBOS (Schema `dbos`). Der Bootstrap-Login aus dem Image-Init wird nach
+  der Einrichtung demotiert (`11-postgres-bootstrap.sql`).
+- `substrate`: Rollen `substrate_owner`/`substrate_readwrite` (NOLOGIN) mit
+  den Logins `substrate_owner_user`/`substrate_readwrite_user`. Rollen,
+  Schema und Grants provisioniert Substrates eigenes `setup.sql` (Schritt 3
+  im [Deployment](../DEPLOYMENT.md#reihenfolge)); der Installer selbst
+  provisioniert externe Datenbanken nie.
+
+Ein init-Container generiert pro Pod-Start ein selbstsigniertes
+RSA-Zertifikat. Damit funktionieren TLS und SCRAM-Channel-Binding, und das
+frühere `channel_binding=disable` (Ed25519-Zertifikat des gebündelten
+PostgreSQL) entfällt. Die `pg_hba.conf` ist Teil des eigenen Manifests:
+kein Spiegeln von Substrates ConfigMap mehr, kein Server-Side-Apply mit
+`--force-conflicts`, kein Abgleich nach Substrate-Upgrades.
+
+Ad-hoc-psql:
 
 ```sh
-kubectl apply --server-side --field-manager=nestling-postgres --force-conflicts \
-  -f deploy/substrate/40-postgres-nestling.yaml
-PW=$(kubectl -n nestling get secret nestling-secrets \
-  -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
-kubectl -n ate-system exec -i postgres-0 -c postgres -- \
-  psql -U postgres -v ON_ERROR_STOP=1 -v pw="$PW" \
-  < deploy/substrate/postgres-nestling.sql
+kubectl -n nestling exec -it deploy/nestling-postgres -- psql -U nestling -d nestling
 ```
 
-`41-rustfs-nestling.yaml` öffnet zusätzlich Port 9000 von Substrates RustFS
-für den App-Pod. `40-postgres-nestling.yaml` enthält die vollständige `pg_hba.conf`, weil ein
-ConfigMap-Key nicht ergänzt werden kann. Nach einem Substrate-Upgrade mit dem
-Upstream-Manifest vergleichen. Die Verbindungs-URL setzt
-`channel_binding=disable`, weil libpq den Hash des Ed25519-signierten
-Server-Zertifikats nicht bilden kann; TLS und SCRAM bleiben aktiv.
-Bestehende Daten einmalig umziehen:
+Bestehende Daten einmalig aus Substrates gebündeltem PostgreSQL umziehen
+(nur für Cluster, die noch auf dem alten Setup laufen):
 
 ```sh
 kubectl -n nestling scale deploy/nestling-app --replicas=0
-kubectl -n nestling exec deploy/nestling-postgres -- \
+kubectl -n ate-system exec postgres-0 -c postgres -- \
   pg_dump -U nestling -d nestling > /tmp/nestling.sql
-kubectl -n ate-system exec -i postgres-0 -c postgres -- \
-  psql -U nestling -d nestling < /tmp/nestling.sql
+kubectl -n nestling exec -i deploy/nestling-postgres -- \
+  psql -U nestling -d nestling -v ON_ERROR_STOP=1 < /tmp/nestling.sql
 kubectl -n nestling scale deploy/nestling-app --replicas=1
-kubectl -n nestling delete deploy/nestling-postgres
-kubectl -n nestling delete pvc nestling-postgres
 ```
 
 Nicht geheime Werte stehen in `deploy/core/42-configmap.yaml`;
@@ -465,7 +485,7 @@ kubectl -n nestling port-forward svc/nestling-web 8081:8081
   (`LOKI_EXTRA_ARGS`), Prometheus 15 Tage (Default). Jaeger speichert auf dem
   PVC `jaeger-data` (5 GiB) mit 14 Tagen Retention. Es gibt kein Backup; bei
   Verlust des kind-Nodes ist die Telemetrie weg. Die Jobdaten selbst liegen in
-  PostgreSQL (`ate-system`) und RustFS und sind davon nicht betroffen.
+  PostgreSQL (`nestling`) und RustFS (`ate-system`) und sind davon nicht betroffen.
 
 #### Gemeinsame Trace-Ansicht
 
@@ -727,7 +747,7 @@ keine zurückgebliebenen Actors, 3 Worker-Pods, 17 idle DBOS-Pool-Verbindungen
 ```sh
 curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
 kubectl -n nestling logs deploy/nestling-app --tail=100
-kubectl -n ate-system exec postgres-0 -c postgres -- psql -U nestling -d nestling \
+kubectl -n nestling exec deploy/nestling-postgres -- psql -U nestling -d nestling \
   -c "select id, status, error_code, left(error,200) from jobs order by created_at desc limit 5;"
 kubectl ate get actor -a nestling
 ```
@@ -759,8 +779,8 @@ und in den App-Logs steht kein `sk-or-v1`.
 
 ## Persistenz und Neustart
 
-PostgreSQL und RustFS (beide in `ate-system`) nutzen PVCs. Ein App-Neustart
-(`rollout restart`) erhält Jobs, Antworten und Artefakte; geprüft mit einem
+PostgreSQL (in `nestling`) und RustFS (in `ate-system`) nutzen PVCs. Ein
+App-Neustart (`rollout restart`) erhält Jobs, Antworten und Artefakte; geprüft mit einem
 abgeschlossenen Job
 (Download nach Neustart = HTTP 200).
 
@@ -788,9 +808,12 @@ vorhandenen Actor weiterbeobachtet statt einen zweiten zu starten.
 - **Streaming:** Uploads werden nicht mehr komplett im App-Speicher gehalten;
   sie gehen als Stream nach RustFS. Outputs werden über einen begrenzten
   Spooled-Temporary-Stream veröffentlicht.
-- **Netzwerk:** PostgreSQL und RustFS laufen in `ate-system`.
-  `deploy/substrate/40-postgres-nestling.yaml` öffnet Port 5432,
-  `deploy/substrate/41-rustfs-nestling.yaml` Port 9000 für den App-Pod.
+- **Netzwerk:** PostgreSQL läuft in `nestling`, RustFS in `ate-system`.
+  Die Ingress-Policy `nestling-postgres` in
+  `deploy/infra/00-postgres.yaml` gibt den App-Pods (Port 5432) und
+  Substrates `ate-api-server` den Zugang;
+  `deploy/substrate/41-rustfs-nestling.yaml` öffnet Port 9000 für den
+  App-Pod.
   Weitere Egress-Pfade bleiben bewusst offen, weil der Adapter Substrate und
   die Kubernetes-API erreicht.
 - **Shutdown:** Beim App-Stopp werden Reaper und DBOS kurz drainiert, dann

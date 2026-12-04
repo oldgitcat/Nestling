@@ -222,16 +222,82 @@ def test_jaeger_stores_traces_on_a_volume():
     assert pvc["metadata"]["name"] == "jaeger-data"
 
 
-def test_app_uses_substrate_postgres():
+def test_app_uses_own_postgres():
     documents = _load_all(ROOT / "deploy/core/44-app.yaml")
     deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     env = {item["name"]: item.get("value") for item in container["env"]}
 
-    assert "postgres.ate-system.svc" in env["NESTLING_POSTGRES_URL"]
+    assert "nestling-postgres.nestling.svc" in env["NESTLING_POSTGRES_URL"]
     assert "sslmode=require" in env["NESTLING_POSTGRES_URL"]
-    assert "channel_binding=disable" in env["NESTLING_POSTGRES_URL"]
+    # The own server certificate is RSA-signed, so SCRAM channel binding works.
+    assert "channel_binding" not in env["NESTLING_POSTGRES_URL"]
     assert env["NESTLING_DBOS_SYSTEM_DATABASE_URL"] == env["NESTLING_POSTGRES_URL"]
+
+
+def test_own_postgres_hba_restricts_network_logins():
+    documents = _load_all(ROOT / "deploy/infra/00-postgres.yaml")
+    config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
+    hba = config["data"]["pg_hba.conf"]
+
+    assert "local all all trust" in hba
+    assert "hostssl nestling nestling all scram-sha-256" in hba
+    assert "hostssl substrate substrate_owner_user,substrate_readwrite_user all scram-sha-256" in hba
+    assert "host all all all reject" in hba
+
+
+def test_own_postgres_is_digest_pinned_and_serves_tls():
+    documents = _load_all(ROOT / "deploy/infra/00-postgres.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    pod = deployment["spec"]["template"]["spec"]
+
+    for container in pod["initContainers"] + pod["containers"]:
+        assert "@sha256:" in container["image"]
+
+    args = pod["containers"][0]["args"]
+    assert "ssl=on" in args
+    assert "hba_file=/etc/postgres-hba/pg_hba.conf" in args
+
+
+def test_own_postgres_netpol_admits_app_and_ate_api_server():
+    documents = _load_all(ROOT / "deploy/infra/00-postgres.yaml")
+    netpol = next(doc for doc in documents if doc.get("kind") == "NetworkPolicy")
+    assert netpol["spec"]["policyTypes"] == ["Ingress"]
+
+    sources = {
+        port["port"]
+        for rule in netpol["spec"]["ingress"]
+        for source in rule["from"]
+        for port in rule["ports"]
+    }
+    assert sources == {5432}
+
+    labels = [
+        sorted(source.get("podSelector", {}).get("matchLabels", {}).items())
+        for rule in netpol["spec"]["ingress"]
+        for source in rule["from"]
+    ]
+    assert [("app", "nestling-app")] in labels
+    assert [("app", "ate-api-server")] in labels
+
+
+def test_substrate_install_document_has_no_credentials():
+    install = _load(ROOT / "deploy/substrate/install/substrate-install.yaml")
+
+    assert install["kind"] == "SubstrateInstall"
+    assert install["kindCluster"]["enabled"] is True
+    assert install["images"]["repo"] == "ghcr.io/agent-substrate/substrate"
+    # Connection strings travel through the environment, never the file.
+    assert set(install["ateapi"]["postgres"]) == {"schema"}
+    assert install["ateapi"]["postgres"]["schema"] == "substrate"
+
+
+def test_secret_example_carries_substrate_db_logins():
+    secret = _load(ROOT / "deploy/examples/secret.example.yaml")
+    keys = set(secret["stringData"])
+
+    assert {"POSTGRES_PASSWORD", "S3_ACCESS_KEY", "S3_SECRET_KEY"} <= keys
+    assert {"SUBSTRATE_DB_OWNER_PASSWORD", "SUBSTRATE_DB_READWRITE_PASSWORD"} <= keys
 
 
 def test_prometheus_scrapes_gateway_collector_and_pods():

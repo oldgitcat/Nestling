@@ -26,11 +26,16 @@ kubectl ate get actor-template -a nestling
   Rollback braucht ein Runner-Image, das den Actor-Header sendet.
 - `30-egress-policy.yaml` ist die Vorlage. Die App erzeugt pro Job eine eigene
   Policy mit dem Modell-Host als einzigem Ziel und Actor-JWT-Injection.
+- Das Substrate-Install selbst beschreibt
+  `install/substrate-install.yaml`; die Verbindung zur eigenen Datenbank
+  kommt über `ATE_API_POSTGRES_*_CONNECTION_STRING` aus der Umgebung
+  (Betriebsanleitung, Abschnitt Substrate-Release).
 - Ein neuer Runner-Digest braucht einen **neuen Template-Namen**. Ein
   vorhandenes Template nicht mit einem anderen Image überschreiben.
-- PostgreSQL und RustFS laufen in `ate-system`. `40-postgres-nestling.yaml`
-  und `41-rustfs-nestling.yaml` öffnen der App den Zugang; die Datenbankrolle
-  legt `postgres-nestling.sql` an.
+- PostgreSQL ist ein eigenes Deployment in `nestling`
+  (`../infra/00-postgres.yaml`); Substrate verbindet sich als externe
+  Datenbank. RustFS läuft weiter in `ate-system`;
+  `41-rustfs-nestling.yaml` öffnet der App den Zugang.
 - Bucket, Benutzer `nestling-app` und Bucket-Policy werden einmalig mit
   der RustFS-CLI eingerichtet; die Befehle stehen in
   [DEPLOYMENT.md](../../DEPLOYMENT.md#reihenfolge).

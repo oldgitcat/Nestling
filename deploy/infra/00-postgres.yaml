@@ -1,0 +1,195 @@
+# Nestling's own PostgreSQL 18. Substrate connects to it as an external
+# database (BYO DB); the installer then skips its bundled dev PostgreSQL.
+#
+# The Debian image ships openssl, so an init container generates a
+# self-signed RSA server certificate into an emptyDir. Clients use
+# sslmode=require; with an RSA certificate SCRAM channel binding works, so
+# the app needs no channel_binding=disable. A new certificate per pod start
+# is fine: no client pins it.
+#
+# Role and database bootstrap runs via kubectl exec (local socket is
+# trusted), see 10-postgres-bootstrap.sql and DEPLOYMENT.md.
+#
+#   kubectl apply -f deploy/core/00-namespace.yaml
+#   kubectl apply -f deploy/infra/00-postgres.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nestling-postgres-data
+  namespace: nestling
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Owned by Nestling outright, unlike the old pg_hba.conf override on
+# Substrate's ConfigMap. Every network login is TLS + SCRAM and may reach
+# exactly one database.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nestling-postgres-hba
+  namespace: nestling
+data:
+  pg_hba.conf: |
+    # Local socket: in-pod bootstrap, health checks, kubectl-exec administration.
+    local all all trust
+    # The app, SCRAM-authenticated over TLS, only its own database.
+    hostssl nestling nestling all scram-sha-256
+    # Substrate's control plane, SCRAM-authenticated over TLS, only its own
+    # database and only its two login roles.
+    hostssl substrate substrate_owner_user,substrate_readwrite_user all scram-sha-256
+    # Everything else, including non-TLS logins.
+    host all all all reject
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nestling-postgres
+  namespace: nestling
+spec:
+  type: ClusterIP
+  selector:
+    app: nestling-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nestling-postgres
+  namespace: nestling
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nestling-postgres
+  template:
+    metadata:
+      labels:
+        app: nestling-postgres
+    spec:
+      initContainers:
+        - name: tls-init
+          image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+                -keyout /tls/server.key -out /tls/server.crt \
+                -subj "/CN=nestling-postgres.nestling.svc.cluster.local" \
+                -addext "subjectAltName=DNS:nestling-postgres,DNS:nestling-postgres.nestling.svc.cluster.local"
+              chown 999:999 /tls/server.key /tls/server.crt
+              chmod 600 /tls/server.key
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+      containers:
+        - name: postgres
+          image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          imagePullPolicy: IfNotPresent
+          # POSTGRES_USER creates the app's login and database; the bootstrap
+          # SQL then demotes it from superuser. The admin login never leaves
+          # the pod: the pg_hba.conf above rejects every network login except
+          # the two SCRAM rules.
+          env:
+            - name: POSTGRES_USER
+              value: nestling
+            - name: POSTGRES_DB
+              value: nestling
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nestling-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          command: ["docker-entrypoint.sh"]
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/tls/server.crt
+            - -c
+            - ssl_key_file=/tls/server.key
+            - -c
+            - hba_file=/etc/postgres-hba/pg_hba.conf
+          ports:
+            - containerPort: 5432
+              name: postgres
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "nestling", "-d", "nestling"]
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "nestling", "-d", "nestling"]
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: tls
+              mountPath: /tls
+            - name: hba
+              mountPath: /etc/postgres-hba
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: nestling-postgres-data
+        - name: tls
+          emptyDir: {}
+        - name: hba
+          configMap:
+            name: nestling-postgres-hba
+---
+# Defense in depth: the policy isolates the postgres pod, admitting only the
+# app in this namespace and Substrate's ate-api-server (which holds the
+# owner and read/write logins) from ate-system.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-postgres
+  namespace: nestling
+spec:
+  podSelector:
+    matchLabels:
+      app: nestling-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: nestling-app
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+          podSelector:
+            matchLabels:
+              app: ate-api-server
+      ports:
+        - protocol: TCP
+          port: 5432

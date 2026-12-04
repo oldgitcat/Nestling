@@ -80,7 +80,7 @@ POST /api/jobs
 |---|---|
 | Backend und UI | FastAPI, Jinja2, serverseitig gerendert |
 | Workflow | DBOS Transact 3.6 |
-| Metadaten | PostgreSQL 18 in `ate-system` (eigene Datenbank, gemeinsam mit Substrate) |
+| Metadaten | PostgreSQL 18, eigenes Deployment `nestling-postgres` in `nestling` (Substrate verbindet sich extern) |
 | Dateien | RustFS in `ate-system` (S3-kompatibel) |
 | Isolation | Agent Substrate, MicroVM (Kata + Cloud Hypervisor) |
 | Agent | goose 1.60.2 |
@@ -291,7 +291,7 @@ substrate/    Lokaler Substrate-Checkout (gitignored)
   Prometheus 15 Tage. Jaeger speichert Traces auf dem PVC `jaeger-data`
   (5 GiB) mit 14 Tagen Retention. Es gibt kein Backup; bei Verlust des
   kind-Nodes ist die Telemetrie weg. Die Jobdaten liegen unabhängig davon in
-  PostgreSQL und RustFS (beide in `ate-system`).
+  PostgreSQL (`nestling`) und RustFS (`ate-system`).
 - goose ist mit ca. 204 MB im Standard-Runner-Image enthalten; der erste Pull
   ist entsprechend groß.
 - Das optionale REA-Image ist mehrere GiB groß und braucht einen eigenen
