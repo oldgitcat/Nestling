@@ -156,7 +156,8 @@ spec:
           command: ["/bin/bash", "/otel-lgtm/nestling/run-all.sh"]
           env:
             # Trace and log links from the job page open without a login.
-            # Editing and settings still require admin/admin.
+            # Editing and settings still require the Keycloak login below
+            # (auto sign-up provisions the user on first login).
             - name: GF_AUTH_ANONYMOUS_ENABLED
               value: "true"
             - name: GF_AUTH_ANONYMOUS_ORG_ROLE
@@ -167,6 +168,33 @@ spec:
               value: admin
             - name: GF_USERS_ALLOW_SIGN_UP
               value: "false"
+            # Native OIDC login against Keycloak. The auth URL faces the
+            # browser (the port-forward), token and userinfo URLs face the
+            # cluster. With an external Keycloak, change these values and
+            # the realm's grafana client (DEPLOYMENT.md). The client secret
+            # is the dev credential from the realm import.
+            - name: GF_SERVER_ROOT_URL
+              value: http://127.0.0.1:8081
+            - name: GF_AUTH_GENERIC_OAUTH_ENABLED
+              value: "true"
+            - name: GF_AUTH_GENERIC_OAUTH_NAME
+              value: Keycloak
+            - name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID
+              value: grafana
+            - name: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+              value: nestling-dev-grafana-secret
+            - name: GF_AUTH_GENERIC_OAUTH_SCOPES
+              value: "openid profile email"
+            - name: GF_AUTH_GENERIC_OAUTH_AUTH_URL
+              value: http://127.0.0.1:8080/auth/realms/nestling/protocol/openid-connect/auth
+            - name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL
+              value: http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/nestling/protocol/openid-connect/token
+            - name: GF_AUTH_GENERIC_OAUTH_API_URL
+              value: http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/nestling/protocol/openid-connect/userinfo
+            - name: GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN
+              value: "true"
+            - name: GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP
+              value: "true"
             - name: GF_ANALYTICS_REPORTING_ENABLED
               value: "false"
             # Use the plugin versions bundled in the image. The auto-updater

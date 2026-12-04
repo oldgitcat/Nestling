@@ -44,6 +44,8 @@ data:
     # Substrate's control plane, SCRAM-authenticated over TLS, only its own
     # database and only its single login (member of both substrate roles).
     hostssl substrate substrate_user all scram-sha-256
+    # Keycloak (optional; deploy/keycloak/), only its own database.
+    hostssl keycloak keycloak all scram-sha-256
     # Everything else, including non-TLS logins and the superuser.
     host all all all reject
 ---

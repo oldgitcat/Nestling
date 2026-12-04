@@ -1,0 +1,233 @@
+# Optional in-cluster Keycloak for the GUI single sign-on (realm `nestling`).
+# The OIDC gate (deploy/core/48-oauth2-proxy.yaml) only knows an issuer URL,
+# so an EXTERNAL Keycloak works too: run nothing in this directory, create
+# realm + clients there, and point the oauth2-proxy ConfigMap at the
+# external issuer (see DEPLOYMENT.md "Single Sign-On mit Keycloak").
+#
+# Database: Nestling's own PostgreSQL, database `keycloak`, role `keycloak`
+# (10-postgres-keycloak.sql; pg_hba admits exactly that pair). Bootstrap
+# once per cluster:
+#
+#   PW=$(openssl rand -hex 16)
+#   kubectl -n keycloak create secret generic keycloak-secrets \
+#     --from-literal=DB_PASSWORD="$PW" \
+#     --from-literal=BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 12)"
+#   cat deploy/keycloak/10-postgres-keycloak.sql | kubectl -n nestling exec -i \
+#     deploy/nestling-postgres -- psql -U postgres -d postgres -v pw="$PW"
+#   kubectl apply -f deploy/keycloak/00-keycloak.yaml
+#   kubectl -n keycloak rollout status deployment/keycloak
+#
+# The realm (clients and their dev secrets below) imports on first start
+# and is skipped when it already exists; afterwards everything lives in
+# the database and survives restarts. Login pages and token endpoints are
+# served by Caddy under /auth (see 20-caddy-auth-route.yaml) through the
+# existing port-forward.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keycloak
+---
+# Realm `nestling`: one client for the OIDC gate, one for Grafana. The
+# secrets are development credentials, like the GUI basic-auth password
+# they replace; rotate them for anything that leaves the laptop.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-import
+  namespace: keycloak
+data:
+  nestling-realm.json: |
+    {
+      "realm": "nestling",
+      "enabled": true,
+      "sslRequired": "none",
+      "clients": [
+        {
+          "clientId": "oauth2-gui",
+          "name": "GUI OIDC gate",
+          "description": "oauth2-proxy in front of every browser-facing GUI",
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "nestling-dev-oauth2-gui-secret",
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "redirectUris": [
+            "http://127.0.0.1:8080/oauth2/callback",
+            "http://127.0.0.1:8081/oauth2/callback",
+            "http://127.0.0.1:8082/oauth2/callback",
+            "http://127.0.0.1:8083/oauth2/callback",
+            "http://127.0.0.1:8084/oauth2/callback"
+          ],
+          "webOrigins": [
+            "http://127.0.0.1:8080",
+            "http://127.0.0.1:8081",
+            "http://127.0.0.1:8082",
+            "http://127.0.0.1:8083",
+            "http://127.0.0.1:8084"
+          ],
+          "defaultClientScopes": ["openid", "profile", "email"]
+        },
+        {
+          "clientId": "grafana",
+          "name": "Grafana",
+          "description": "Grafana native OIDC login",
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "nestling-dev-grafana-secret",
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "redirectUris": ["http://127.0.0.1:8081/login/generic_oauth"],
+          "webOrigins": ["http://127.0.0.1:8081"],
+          "defaultClientScopes": ["openid", "profile", "email"]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: keycloak
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+          imagePullPolicy: IfNotPresent
+          # start-dev: development profile, plain HTTP, relaxed hostname
+          # checks. KC_PROXY_HEADERS makes Keycloak build its frontend URLs
+          # from the browser-facing Host that Caddy forwards, so the login
+          # pages work through the localhost port-forward.
+          args:
+            - start-dev
+            - --http-relative-path=/auth
+            - --import-realm
+            - --health-enabled=true
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: keycloak-admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-secrets
+                  key: BOOTSTRAP_ADMIN_PASSWORD
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://nestling-postgres.nestling.svc.cluster.local:5432/keycloak
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-secrets
+                  key: DB_PASSWORD
+            - name: KC_PROXY_HEADERS
+              value: forwarded
+            - name: KC_CACHE
+              value: local
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 9000
+              name: management
+          # The management interface also lives under the relative path /auth.
+          readinessProbe:
+            httpGet:
+              path: /auth/health/ready
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /auth/health/ready
+              port: management
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 768Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: realm-import
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: realm-import
+          configMap:
+            name: keycloak-realm-import
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: keycloak
+spec:
+  type: ClusterIP
+  selector:
+    app: keycloak
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Keycloak answers only the OIDC gate's token calls; browsers and Caddy
+# reach it only through the pod. The Admin Console is used via port-forward.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  namespace: keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: caddy
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: oauth2-proxy
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Grafana's native OIDC login (token and userinfo calls).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app: otel-lgtm
+      ports:
+        - protocol: TCP
+          port: 8080

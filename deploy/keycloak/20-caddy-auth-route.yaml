@@ -1,0 +1,22 @@
+# The optional Caddy route to the in-cluster Keycloak: serves /auth/* on
+# the GUI port so the browser login works through the existing
+# `kubectl port-forward svc/caddy 8080:8080` with no second port-forward.
+#
+# Applied only with the bundled Keycloak. Pointing the gate at an EXTERNAL
+# Keycloak instead means: do not apply this file, and set the oauth2-proxy
+# ConfigMap to the external issuer URLs (DEPLOYMENT.md). Caddy logs a
+# harmless "no files matching import glob" warning when the ConfigMap is
+# absent.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: caddy-keycloak-route
+  namespace: nestling
+data:
+  keycloak-auth.caddy: |
+    # Keycloak login pages and token endpoints, through the same port-forward
+    # as the GUIs. Caddy forwards the browser-facing Host, and
+    # KC_PROXY_HEADERS makes Keycloak advertise http://127.0.0.1:8080/auth.
+    handle /auth/* {
+      reverse_proxy keycloak.keycloak.svc.cluster.local:8080
+    }

@@ -1,14 +1,13 @@
 # Caddy in front of the Nestling and observability GUIs. The upstream services
-# stay ClusterIP-only; browsers reach them through this proxy with HTTP Basic
-# Auth. Each GUI keeps its own local port and root path.
+# stay ClusterIP-only; browsers reach them through this proxy behind the
+# OIDC gate (deploy/core/48-oauth2-proxy.yaml): every request without a
+# valid session is redirected to Keycloak. The GUI session cookie covers all
+# ports; scripted API access bypasses the gate via the direct
+# `kubectl -n nestling port-forward svc/nestling-app` (see OPERATIONS.md).
 #
-# The password is the bcrypt hash of "admin" for the user "admin". This is a
-# development credential. Generate a new hash with:
-#
-#   docker run --rm caddy:2.10.2-alpine \
-#     caddy hash-password --plaintext 'new-password'
-#
-# and replace the hash below, then restart the deployment.
+# The optional import below adds the in-cluster Keycloak's /auth route
+# (deploy/keycloak/20-caddy-auth-route.yaml). With an external Keycloak the
+# ConfigMap does not exist and Caddy logs a harmless import warning.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,17 +19,28 @@ data:
       admin off
     }
 
-    # Shared Basic Auth and proxy header handling for the observability GUIs.
-    # The Nestling site below has its own health exception.
+    # The OIDC gate: /oauth2/* answers the callback, everything else is
+    # checked by oauth2-proxy first. Without a session the check returns
+    # 401, which becomes a redirect into the sign-in flow; one cookie then
+    # serves every GUI port.
     (guarded_proxy) {
-      basic_auth {
-        admin $2a$14$kacBtciWNGJZzWeiPPWQiegQkp1NFh.FBPpsNHjnnNZmxmc/jZ/ha
+      handle /oauth2/* {
+        reverse_proxy oauth2-proxy.nestling.svc.cluster.local:4180
       }
-      reverse_proxy {args[0]} {
-        header_up Host {hostport}
-        # Do not leak the proxy's Basic credentials to the upstream GUI.
-        header_up -Authorization
-        flush_interval -1
+      handle {
+        forward_auth oauth2-proxy.nestling.svc.cluster.local:4180 {
+          uri /oauth2/auth
+          @unauth status 401
+          handle_response @unauth {
+            # The leading * is required: inside handle_response a token
+            # starting with / would parse as a path matcher.
+            redir * /oauth2/start?rd={http.request.uri} 302
+          }
+        }
+        reverse_proxy {args[0]} {
+          header_up Host {hostport}
+          flush_interval -1
+        }
       }
     }
 
@@ -39,6 +49,9 @@ data:
       handle @health {
         respond 200
       }
+
+      # Optional in-cluster Keycloak login pages; see the comment above.
+      import /etc/caddy/keycloak/*.caddy
 
       handle {
         import guarded_proxy nestling-app:8080
@@ -134,6 +147,11 @@ spec:
               mountPath: /etc/caddy/Caddyfile
               subPath: Caddyfile
               readOnly: true
+            # Optional: present only with the bundled Keycloak
+            # (deploy/keycloak/20-caddy-auth-route.yaml).
+            - name: keycloak-route
+              mountPath: /etc/caddy/keycloak
+              readOnly: true
             - name: data
               mountPath: /data
             - name: config-dir
@@ -142,6 +160,10 @@ spec:
         - name: config
           configMap:
             name: caddy-config
+        - name: keycloak-route
+          configMap:
+            name: caddy-keycloak-route
+            optional: true
         - name: data
           emptyDir:
             sizeLimit: 32Mi

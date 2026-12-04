@@ -1,0 +1,104 @@
+# The browser-facing OIDC gate. Caddy sends every GUI request through
+# oauth2-proxy (forward_auth); without a session the browser is redirected
+# to Keycloak, with one it passes through. One cookie covers all GUI ports
+# (cookies ignore ports).
+#
+# The gate only knows URLs, not the Keycloak deployment: the issuer and the
+# login URL are what the browser sees (the port-forward), token and JWKS
+# URLs are what this pod dials. Pointing at an EXTERNAL Keycloak means
+# editing those four values in the ConfigMap below and not applying
+# deploy/keycloak/ at all (see DEPLOYMENT.md "Single Sign-On mit Keycloak").
+#
+# Secrets (create once per cluster; the client secret must match the realm,
+# the realm-import default is the dev value below):
+#
+#   kubectl -n nestling create secret generic oauth2-proxy-secrets \
+#     --from-literal=OAUTH2_PROXY_CLIENT_SECRET=nestling-dev-oauth2-gui-secret \
+#     --from-literal=OAUTH2_PROXY_COOKIE_SECRET="$(openssl rand -base64 16 | tr '/+' '_-' | tr -d '=')"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oauth2-proxy-config
+  namespace: nestling
+data:
+  OAUTH2_PROXY_PROVIDER: keycloak-oidc
+  OAUTH2_PROXY_CLIENT_ID: oauth2-gui
+  OAUTH2_PROXY_SCOPE: "openid profile email"
+  # The port-forward split: issuer and login URL face the browser,
+  # redeem and JWKS URLs face the cluster.
+  OAUTH2_PROXY_OIDC_ISSUER_URL: http://127.0.0.1:8080/auth/realms/nestling
+  OAUTH2_PROXY_LOGIN_URL: http://127.0.0.1:8080/auth/realms/nestling/protocol/openid-connect/auth
+  OAUTH2_PROXY_REDEEM_URL: http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/nestling/protocol/openid-connect/token
+  OAUTH2_PROXY_OIDC_JWKS_URL: http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/nestling/protocol/openid-connect/certs
+  OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+  OAUTH2_PROXY_WHITELIST_DOMAINS: 127.0.0.1
+  OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+  OAUTH2_PROXY_COOKIE_SECURE: "false"
+  OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+  OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+  OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+  OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+  # Forward-auth only: Caddy proxies to the GUIs itself.
+  OAUTH2_PROXY_UPSTREAMS: static://200
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy
+  namespace: nestling
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: oauth2-proxy
+  template:
+    metadata:
+      labels:
+        app: oauth2-proxy
+    spec:
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: oauth2-proxy-config
+            - secretRef:
+                name: oauth2-proxy-secrets
+          ports:
+            - containerPort: 4180
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oauth2-proxy
+  namespace: nestling
+spec:
+  type: ClusterIP
+  selector:
+    app: oauth2-proxy
+  ports:
+    - name: http
+      port: 4180
+      targetPort: http

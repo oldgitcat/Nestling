@@ -11,7 +11,8 @@ Modell-Proxy. Alles andere läuft über die Anwendung.
 > **Status:** MVP läuft in einem kind-Cluster mit Substrate (Kata +
 > Cloud Hypervisor), goose 1.60.2, agentgateway, PostgreSQL, RustFS, dem
 > Grafana-LGTM-Stack und Jaeger. Interne Entwicklungs- und
-> Einzelbenutzerumgebung; die GUI liegt hinter Caddy mit Basic Auth `admin`/`admin`.
+> Einzelbenutzerumgebung; die GUI liegt hinter Caddy mit einem
+> Keycloak-Login (Single Sign-On, siehe DEPLOYMENT.md).
 
 ## Features
 
@@ -112,7 +113,9 @@ kubectl -n nestling port-forward svc/caddy \
 kubectl -n telemetry port-forward svc/loki 3100:3100
 ```
 
-Alle GUIs laufen über Caddy mit Basic Auth `admin`/`admin`:
+Alle GUIs laufen über Caddy hinter dem OIDC-Gate: der erste Aufruf leitet
+auf den Keycloak-Login um, **eine** Session gilt für jeden Port, und
+Grafana meldet sich nativ mit dem Keycloak-User an:
 
 | GUI | URL |
 |---|---|
@@ -122,7 +125,7 @@ Alle GUIs laufen über Caddy mit Basic Auth `admin`/`admin`:
 | Prometheus | <http://127.0.0.1:8083> |
 | RustFS-Konsole | <http://127.0.0.1:8084/rustfs/console/> |
 
-Dann <http://127.0.0.1:8080> öffnen (Login `admin`/`admin`) und einen Job anlegen. Das Modell muss
+Dann <http://127.0.0.1:8080> öffnen (Keycloak-Login) und einen Job anlegen. Das Modell muss
 Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 
 ## Nutzung
@@ -141,7 +144,7 @@ Tool-Calling unterstützen, weil goose die Developer-Extension nutzt.
 `POST /api/jobs` erwartet `multipart/form-data`:
 
 ```sh
-curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
+curl -X POST http://127.0.0.1:8090/api/jobs \
   -F 'instruction=Lies die Datei und fasse sie zusammen.' \
   -F 'files=@text.txt;type=text/plain'
 ```
@@ -164,8 +167,8 @@ Weitere Endpunkte:
 | `GET` | `/readyz` | Readiness inklusive DB und RustFS |
 | `GET` | `/metrics` | Prometheus-Metriken der Jobverwaltung |
 
-Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar (`admin`/`admin`).
-Über den direkten App-Service (`svc/nestling-app`) entfällt die Basic Auth; er ist
+Die OpenAPI-Dokumentation ist unter <http://127.0.0.1:8080/docs> erreichbar (hinter dem Keycloak-Login).
+Über den direkten App-Service (`svc/nestling-app`) entfällt das Login; er ist
 nur für interne Aufrufe gedacht.
 
 ## Konfiguration
@@ -226,13 +229,14 @@ entfallen.
 ## Sicherheit und Betriebsgrenze
 
 Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
-Caddy mit HTTP Basic Auth (`admin`/`admin`; nur Dev-Zugangsdaten) und darf
-nicht öffentlich erreichbar sein; der Zugriff erfolgt über Port-Forward oder
-einen bereits abgesicherten internen Zugang. Der direkte App-Service
-`nestling-app` hat keine eigene Anmeldung.
+Caddy mit einem OIDC-Gate (Keycloak-Login; das mitgelieferte Keycloak ist
+ein austauschbares Modul) und darf nicht öffentlich erreichbar sein; der
+Zugriff erfolgt über Port-Forward oder einen bereits abgesicherten
+internen Zugang. Der direkte App-Service `nestling-app` hat keine eigene
+Anmeldung und ist nur für interne Aufrufe gedacht.
 
-- Die Services sind `ClusterIP`; die GUI liegt hinter Caddy mit Basic Auth.
-  Es gibt keinen Ingress und keine Mandanten.
+- Die Services sind `ClusterIP`; die GUI liegt hinter dem OIDC-Gate
+  (Caddy + oauth2-proxy + Keycloak). Es gibt keinen Ingress und keine Mandanten.
 - Mutierende Browser-Anfragen mit fremder `Origin` bzw. `Sec-Fetch-Site`
   werden abgewiesen; Requests ohne Browser-Metadaten von CLI-Clients bleiben
   möglich.
@@ -242,7 +246,7 @@ einen bereits abgesicherten internen Zugang. Der direkte App-Service
 - Die Sandbox erreicht ausschließlich agentgateway. Jeder Modellaufruf trägt
   ein vom Egress-Gateway eingesetztes, signiertes Actor-JWT; ohne gültiges
   Token antwortet agentgateway mit `401`.
-- Grafana (`admin`/`admin`), Loki und die übrigen Observability-Dienste sind
+- Grafana (Keycloak-Login, anonymes Lesen), Loki und die übrigen Observability-Dienste sind
   nicht gehärtet und nur für die Dev-Umgebung gedacht.
 - Prompts, Tool-Argumente und Dateiinhalte können über das Modell den
   Vertrauensbereich verlassen. Keine vertraulichen Daten ohne Prüfung

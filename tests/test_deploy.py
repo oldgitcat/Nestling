@@ -147,20 +147,35 @@ def test_app_uses_substrate_rustfs():
     assert "rustfs.ate-system.svc" in config["NESTLING_S3_ENDPOINT"]
 
 
-def test_gui_is_behind_caddy_basic_auth():
+def test_gui_is_behind_the_oidc_gate():
     documents = _load_all(ROOT / "deploy/core/47-caddy.yaml")
     config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
     caddyfile = config["data"]["Caddyfile"]
 
-    assert "basic_auth" in caddyfile
-    assert "admin $2a$" in caddyfile
+    # No basic auth remains: the gate is the only browser authentication.
+    assert "basic_auth" not in caddyfile
+    # One shared snippet guards every listener: the session check turns a
+    # 401 into the sign-in redirect, the callback route stays open.
+    assert caddyfile.count("forward_auth oauth2-proxy.nestling.svc.cluster.local:4180") == 1
+    assert caddyfile.count("uri /oauth2/auth") == 1
+    assert caddyfile.count("redir * /oauth2/start?rd={http.request.uri} 302") == 1
+    assert caddyfile.count("handle /oauth2/*") == 1
+    assert caddyfile.count("import guarded_proxy ") == 5  # every GUI port
+    # The in-cluster Keycloak route is optional: an import glob that
+    # tolerates the ConfigMap being absent.
+    assert "import /etc/caddy/keycloak/*.caddy" in caddyfile
     assert "import guarded_proxy nestling-app:8080" in caddyfile
-    assert "header_up Host {hostport}" in caddyfile
+    assert "respond 200" in caddyfile  # the unauth health probe stays open
 
     deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     assert "@sha256:" in container["image"]
     assert "NET_BIND_SERVICE" in container["securityContext"]["capabilities"]["add"]
+
+    # The optional Keycloak route mounts with optional: true, so an external
+    # Keycloak means simply not applying its ConfigMap.
+    volumes = {item["name"]: item for item in deployment["spec"]["template"]["spec"]["volumes"]}
+    assert volumes["keycloak-route"]["configMap"]["optional"] is True
 
     services = {
         doc["metadata"]["name"]: doc
@@ -193,6 +208,76 @@ def test_netpol_allows_rustfs_console_for_caddy():
     ]
     assert caddy
     assert any(port["port"] == 9001 for rule in caddy for port in rule["ports"])
+
+
+def test_oauth2_proxy_gate_splits_browser_and_cluster_urls():
+    documents = _load_all(ROOT / "deploy/core/48-oauth2-proxy.yaml")
+    config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
+    settings = config["data"]
+
+    # The gate only knows URLs: the issuer and login URL face the browser
+    # (the port-forward), token and JWKS URLs face the cluster. Swapping in
+    # an external Keycloak is editing these values, nothing else.
+    assert settings["OAUTH2_PROXY_PROVIDER"] == "keycloak-oidc"
+    assert settings["OAUTH2_PROXY_OIDC_ISSUER_URL"].startswith("http://127.0.0.1:8080/auth/realms/")
+    assert settings["OAUTH2_PROXY_LOGIN_URL"].startswith("http://127.0.0.1:8080/auth/realms/")
+    assert settings["OAUTH2_PROXY_REDEEM_URL"].startswith("http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/")
+    assert settings["OAUTH2_PROXY_OIDC_JWKS_URL"].startswith("http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/")
+    assert settings["OAUTH2_PROXY_UPSTREAMS"] == "static://200"
+    # All GUI ports are valid callback targets; the cookie covers them.
+    assert settings["OAUTH2_PROXY_WHITELIST_DOMAINS"] == "127.0.0.1"
+
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert "@sha256:" in container["image"]
+    sources = [item["secretRef"]["name"] for item in container["envFrom"] if "secretRef" in item]
+    assert "oauth2-proxy-secrets" in sources
+
+
+def test_keycloak_is_a_separate_swappable_module():
+    documents = _load_all(ROOT / "deploy/keycloak/00-keycloak.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item for item in container["env"]}
+
+    assert "@sha256:" in container["image"]
+    # The realm and both clients import declaratively; users and further
+    # realms live in the database afterwards.
+    assert "--import-realm" in container["args"]
+    assert env["KC_BOOTSTRAP_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "keycloak-secrets"
+    assert env["KC_DB"]["value"] == "postgres"
+    assert env["KC_DB_URL"]["value"].endswith("/keycloak")
+    # The management interface lives under the relative path /auth.
+    assert deployment["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["httpGet"]["path"] == "/auth/health/ready"
+
+    realm = json.loads(
+        next(doc for doc in documents if doc.get("kind") == "ConfigMap")["data"]["nestling-realm.json"]
+    )
+    client_ids = {client["clientId"] for client in realm["clients"]}
+    assert client_ids == {"oauth2-gui", "grafana"}
+    redirects = next(c for c in realm["clients"] if c["clientId"] == "oauth2-gui")["redirectUris"]
+    assert len(redirects) == 5  # one callback per GUI port
+
+    # The optional Caddy route is its own ConfigMap, applied only with the
+    # bundled Keycloak.
+    route = _load_all(ROOT / "deploy/keycloak/20-caddy-auth-route.yaml")
+    route_body = route[0]["data"]["keycloak-auth.caddy"]
+    assert "handle /auth/*" in route_body
+    assert "reverse_proxy keycloak.keycloak.svc.cluster.local:8080" in route_body
+
+
+def test_grafana_speaks_native_oidc_against_keycloak():
+    documents = _load_all(ROOT / "deploy/observability/10-lgtm.yaml")
+    deployment = next(doc for doc in documents if doc.get("kind") == "Deployment")
+    env = {item["name"]: item.get("value", "") for item in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    assert env["GF_AUTH_GENERIC_OAUTH_ENABLED"] == "true"
+    assert env["GF_AUTH_GENERIC_OAUTH_CLIENT_ID"] == "grafana"
+    # The auth URL faces the browser, token and userinfo face the cluster,
+    # mirroring the oauth2-proxy split.
+    assert env["GF_AUTH_GENERIC_OAUTH_AUTH_URL"].startswith("http://127.0.0.1:8080/auth/realms/")
+    assert env["GF_AUTH_GENERIC_OAUTH_TOKEN_URL"].startswith("http://keycloak.keycloak.svc.cluster.local:8080/auth/realms/")
+    assert env["GF_SERVER_ROOT_URL"] == "http://127.0.0.1:8081"
 
 
 def test_rustfs_policy_is_bucket_scoped():

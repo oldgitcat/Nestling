@@ -160,6 +160,8 @@ Release-Set, nicht für Nestling.
 | RustFS-IAM-Job (Nestling) | `rustfs/rc:v0.1.38@sha256:3c080aff…` |
 | JWKS-Sync-Job (Nestling) | `alpine/k8s:1.37.0@sha256:b421c2e9…` |
 | OpenBao | `openbao/openbao:2.7.3@sha256:ba4b133e…` |
+| Keycloak (SSO, optional) | `quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e…` |
+| oauth2-proxy (SSO-Gate) | `quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8…` |
 | OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.163.2@sha256:7f22d2a6…` |
 | Jaeger (Substrate) | `jaegertracing/jaeger:2.22.0@sha256:836b967b…` |
 | Jaeger (Nestling, Grafana-API) | `jaegertracing/jaeger:2.20.0@sha256:46a88626…` |
@@ -286,6 +288,8 @@ mirror docker.io/rustfs/rustfs:1.0.3 rustfs-1.0.3
 mirror docker.io/rustfs/rc:v0.1.38 rustfs-rc-0.1.38
 mirror docker.io/alpine/k8s:1.37.0 alpine-k8s-1.37.0
 mirror docker.io/openbao/openbao:2.7.3 openbao-2.7.3
+mirror quay.io/keycloak/keycloak:26.8.2 keycloak-26.8.2
+mirror quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 oauth2-proxy-v7.15.6
 mirror docker.io/otel/opentelemetry-collector-contrib:0.163.2 otel-collector-0.163.2
 mirror docker.io/jaegertracing/jaeger:2.22.0 jaeger-2.22.0
 mirror docker.io/jaegertracing/jaeger:2.20.0 jaeger-2.20.0
@@ -474,6 +478,8 @@ copy rustfs-1.0.3 library/rustfs:1.0.3
 copy rustfs-rc-0.1.38 rustfs/rc:v0.1.38
 copy alpine-k8s-1.37.0 alpine/k8s:1.37.0
 copy openbao-2.7.3 library/openbao:2.7.3
+copy keycloak-26.8.2 keycloak/keycloak:26.8.2
+copy oauth2-proxy-v7.15.6 oauth2-proxy/oauth2-proxy:v7.15.6
 copy otel-collector-0.163.2 otel/opentelemetry-collector-contrib:0.163.2
 copy jaeger-2.22.0 jaegertracing/jaeger:2.22.0
 copy jaeger-2.20.0 jaegertracing/jaeger:2.20.0
@@ -593,6 +599,10 @@ sed -i "s#alpine/k8s:1.37.0@sha256:[0-9a-f]*#$REGISTRY/alpine/k8s:1.37.0@sha256:
   deploy/agentgateway/30-jwks-sync.yaml
 sed -i "s#openbao/openbao:2.7.3@sha256:[0-9a-f]*#$REGISTRY/library/openbao:2.7.3@sha256:<OPENBAO_DIGEST>#" \
   deploy/bao/00-openbao.yaml
+sed -i "s#quay.io/keycloak/keycloak:26.8.2@sha256:[0-9a-f]*#$REGISTRY/keycloak/keycloak:26.8.2@sha256:<KEYCLOAK_DIGEST>#" \
+  deploy/keycloak/00-keycloak.yaml
+sed -i "s#quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:[0-9a-f]*#$REGISTRY/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:<OAUTH2_DIGEST>#" \
+  deploy/core/48-oauth2-proxy.yaml
 sed -i "s#grafana/otel-lgtm:0.41.2@sha256:[0-9a-f]*#$REGISTRY/grafana/otel-lgtm:0.41.2@sha256:<LGTM_DIGEST>#" \
   deploy/observability/10-lgtm.yaml
 sed -i "s#caddy:2.10.2-alpine@sha256:[0-9a-f]*#$REGISTRY/library/caddy:2.10.2-alpine@sha256:<CADDY_DIGEST>#" \
@@ -953,10 +963,10 @@ können.
 ```sh
 kubectl -n nestling port-forward svc/nestling-app 8080:8080 &
 curl -fsS http://127.0.0.1:8080/readyz
-# GUI (Caddy, Basic Auth admin/admin):
+# GUI (Caddy, Keycloak-Login; Details in DEPLOYMENT.md):
 kubectl -n nestling port-forward svc/caddy 8081:8080 &
-curl -fsS -u admin:admin http://127.0.0.1:8081/health
-curl -fsS -u admin:admin http://127.0.0.1:8083/-/ready
+curl -fsS http://127.0.0.1:8090/readyz   # direkter App-Service (Skripte umgehen das OIDC-Gate)
+curl -fsS http://127.0.0.1:8083/-/ready    # Prometheus durch das OIDC-Gate (Browser-Session)
 ```
 
 Dann einen echten Job anlegen:

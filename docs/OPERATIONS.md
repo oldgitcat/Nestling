@@ -35,7 +35,9 @@ Extension (Shell, Dateien lesen/schreiben) nutzt.
 ## Betriebsgrenze
 
 Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
-Caddy mit HTTP Basic Auth (`admin`/`admin`). Zugriff ausschließlich über
+Caddy mit einem OIDC-Gate (Keycloak-Login; eine Session gilt für alle
+GUI-Ports, Grafana meldet sich nativ mit dem Keycloak-User an). Zugriff
+ausschließlich über
 
 ```sh
 kubectl -n nestling port-forward svc/caddy \
@@ -738,7 +740,7 @@ kubectl -n nestling port-forward svc/caddy \
   8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 ```
 
-UI: <http://127.0.0.1:8080> (Login `admin`/`admin`) — Auftrag eintippen,
+UI: <http://127.0.0.1:8080> (Keycloak-Login) — Auftrag eintippen,
 optional Dateien anhängen.
 Das **Goose-Transkript** steht live auf der Job-Detailseite; mehrere Jobs
 haben jeweils ihren eigenen Stream. Der **Grafana-Logs**-Button öffnet das
@@ -747,21 +749,24 @@ Archiv `Nestling Logs` mit `var-job_id=<job-id>` und 30-s-Refresh. Der
 `var-trace_id=<trace-id>` über die deterministische Job-Trace-ID.
 Voraussetzung ist der Grafana-Port-Forward; die Basis-URL kommt aus
 `NESTLING_GRAFANA_URL`. Grafana erlaubt anonymes Lesen, damit die Links ohne
-Login funktionieren; Änderungen brauchen weiterhin `admin`/`admin`.
+Login funktionieren; Änderungen brauchen den Keycloak-Login (Grafana
+provisioniert den User beim ersten nativen Login).
 
-API:
+API (Skripte umgehen das Gate über den direkten App-Service; das Gate ist
+Browser-Authentifizierung, die App selbst hat bewusst kein Login):
 
 ```sh
-curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
+kubectl -n nestling port-forward svc/nestling-app 8090:8080
+curl -X POST http://127.0.0.1:8090/api/jobs \
   -F 'instruction=Lies die Textdatei, fasse sie zusammen und speichere summary.txt.' \
   -F 'files=@text.txt;type=text/plain'
 # Optional ein anderes Sandbox-Profil:
-curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs \
+curl -X POST http://127.0.0.1:8090/api/jobs \
   -F 'instruction=Analysiere die Binärdatei.' \
   -F 'sandbox=rea' \
   -F 'files=@sample.bin;type=application/octet-stream'
-curl -u admin:admin http://127.0.0.1:8080/api/jobs/<id>
-curl -u admin:admin -OJ http://127.0.0.1:8080/api/jobs/<id>/artifacts/<artifact-id>
+curl http://127.0.0.1:8090/api/jobs/<id>
+curl -OJ http://127.0.0.1:8090/api/jobs/<id>/artifacts/<artifact-id>
 ```
 
 Ergebnis im Testlauf: Status `succeeded`, finale Antwort gesetzt,
@@ -804,7 +809,7 @@ keine zurückgebliebenen Actors, 3 Worker-Pods, 17 idle DBOS-Pool-Verbindungen
 ## Abbruch, Timeout, Diagnose
 
 ```sh
-curl -u admin:admin -X POST http://127.0.0.1:8080/api/jobs/<id>/cancel
+curl -X POST http://127.0.0.1:8090/api/jobs/<id>/cancel
 kubectl -n nestling logs deploy/nestling-app --tail=100
 kubectl -n nestling exec deploy/nestling-postgres -- psql -U nestling -d nestling \
   -c "select id, status, error_code, left(error,200) from jobs order by created_at desc limit 5;"
@@ -950,7 +955,7 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   Die App darf im Bucket
   `nestling` lesen, schreiben und löschen, aber weder Buckets anlegen noch
   `ate-snapshots` lesen.
-- **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),
+- **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (Keycloak-Login für Änderungen, anonymes Lesen),
   nur per Port-Forward erreichbar. Der LGTM-Pod speichert Loki und
   Prometheus auf dem PVC `lgtm-data` (10 GiB, `local-path`).
   Retention: Loki 7 Tage, Prometheus 15 Tage, Jaeger 14 Tage. Es gibt kein

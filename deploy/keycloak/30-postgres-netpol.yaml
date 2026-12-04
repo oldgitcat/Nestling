@@ -1,0 +1,27 @@
+# The additive rule that lets the optional in-cluster Keycloak reach
+# Nestling's PostgreSQL. NetworkPolicies are additive: this one only opens
+# port 5432 for the keycloak pods on top of deploy/infra/00-postgres.yaml's
+# own policy. Do not apply it when Keycloak is external - nothing in the
+# keycloak namespace connects then.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nestling-postgres-keycloak
+  namespace: nestling
+spec:
+  podSelector:
+    matchLabels:
+      app: nestling-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: keycloak
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 5432
