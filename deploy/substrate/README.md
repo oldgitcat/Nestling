@@ -37,5 +37,5 @@ kubectl ate get actor-template -a nestling
   Datenbank. RustFS läuft weiter in `ate-system`;
   `41-rustfs-nestling.yaml` öffnet der App den Zugang.
 - Bucket, Benutzer `nestling-app` und Bucket-Policy werden einmalig mit
-  der RustFS-CLI eingerichtet; die Befehle stehen in
+  dem IAM-Job eingerichtet; die Befehle stehen in
   [DEPLOYMENT.md](../../DEPLOYMENT.md#reihenfolge).

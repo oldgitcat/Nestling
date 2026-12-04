@@ -1,0 +1,109 @@
+# Provision the RustFS IAM objects for the Nestling app declaratively: bucket
+# `nestling`, the bucket-scoped policy, the user `nestling-app` and its policy
+# attachment. Replaces the manual RustFS-CLI session with a port-forward.
+#
+#   kubectl -n nestling delete job nestling-rustfs-iam --ignore-not-found
+#   kubectl apply -f deploy/substrate/42-rustfs-iam.yaml
+#   kubectl -n nestling wait --for=condition=complete job/nestling-rustfs-iam \
+#     --timeout=180s
+#
+# Safe to re-run any time, in particular after a RustFS wipe or a Substrate
+# reinstall (see OPERATIONS.md). RustFS IAM is not a Kubernetes object; this
+# Job is the declarative wrapper around the same RustFS Admin API the
+# interactive CLI uses. The RustFS server stays Substrate's in ate-system:
+# there is exactly one instance, shared by Substrate snapshots, microVM
+# assets and the Nestling artifacts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nestling-artifacts-policy
+  namespace: nestling
+data:
+  nestling-artifacts-policy.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+          "Resource": ["arn:aws:s3:::nestling"]
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+          "Resource": ["arn:aws:s3:::nestling/*"]
+        }
+      ]
+    }
+---
+# The admin credentials are the kind-profile defaults from Substrate's
+# rustfs.yaml (upstream TODO there: use a Secret). The app credentials come
+# from nestling-secrets and are never logged by rc.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nestling-rustfs-iam
+  namespace: nestling
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app: nestling-rustfs-iam
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: rc
+          image: rustfs/rc:v0.1.38@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              # Alias with the admin credentials, process-locally in the Job.
+              rc alias set nestling-bootstrap http://rustfs.ate-system.svc:9000 \
+                rustfsadmin rustfsadmin
+              # Wait for RustFS to accept requests (Substrate may still be
+              # rolling out after a reinstall).
+              for i in $(seq 1 60); do
+                if rc ping nestling-bootstrap >/dev/null 2>&1; then
+                  break
+                fi
+                echo "waiting for rustfs... ($i/60)"
+                sleep 2
+              done
+              rc ping nestling-bootstrap
+
+              rc bucket create --ignore-existing nestling-bootstrap/nestling
+              if ! rc admin policy ls nestling-bootstrap | grep -qw nestling-artifacts; then
+                rc admin policy create nestling-bootstrap nestling-artifacts \
+                  /policy/nestling-artifacts-policy.json
+              fi
+              if rc admin user info nestling-bootstrap "$S3_ACCESS_KEY" >/dev/null 2>&1; then
+                rc admin user passwd nestling-bootstrap "$S3_ACCESS_KEY" \
+                  --password-from-env S3_SECRET_KEY
+              else
+                rc admin user add nestling-bootstrap "$S3_ACCESS_KEY" "$S3_SECRET_KEY"
+              fi
+              rc admin policy attach nestling-bootstrap nestling-artifacts \
+                --user "$S3_ACCESS_KEY"
+              echo "rustfs iam provisioned"
+          env:
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nestling-secrets
+                  key: S3_ACCESS_KEY
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nestling-secrets
+                  key: S3_SECRET_KEY
+          volumeMounts:
+            - name: policy
+              mountPath: /policy
+              readOnly: true
+      volumes:
+        - name: policy
+          configMap:
+            name: nestling-artifacts-policy

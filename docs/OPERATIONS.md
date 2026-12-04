@@ -106,8 +106,9 @@ liefert dafür nur `kubectl-ate`. Dessen Linux-Binary gehört nach
 
 Nach einem Reinstall oder Teardown wieder anwenden:
 
-- Den RustFS-Bucket, den Benutzer `nestling-app` und dessen Bucket-Policy
-  gemäß [Deployment](../DEPLOYMENT.md#reihenfolge) einrichten und die
+- Den RustFS-IAM-Job
+  (`deploy/substrate/42-rustfs-iam.yaml`, Aufruf im
+  [Deployment](../DEPLOYMENT.md#reihenfolge)) erneut anwerfen und die
   gesicherten Artefakte zurückspielen. Rollen und Datenbanken in der eigenen
   PostgreSQL bleiben erhalten; nichts neu anlegen.
 - `deploy/observability/jaeger` (2.20.0-Pin) und den Collector-Override
@@ -883,9 +884,11 @@ der echte goose-Lauf wurde separat im Cluster geprüft.
   `deploy/observability/jaeger/11-jaeger.yaml` entfallen.
   Jaeger speichert auf dem PVC `jaeger-data` (14 Tage Retention).
 - **RustFS-Zugang**: Bucket, Benutzer `nestling-app` und Bucket-Policy
-  werden einmalig mit der RustFS-CLI eingerichtet (Befehle in
-  [DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge)). Die Policy liegt in
-  `deploy/substrate/nestling-artifacts-policy.json`. Die App darf im Bucket
+  provisioniert der Job `nestling-rustfs-iam`
+  (`deploy/substrate/42-rustfs-iam.yaml`, Aufruf in
+  [DEPLOYMENT.md](../DEPLOYMENT.md#reihenfolge)); er ist idempotent und wird
+  nach einem RustFS-Wipe oder Substrate-Reinstall einfach erneut angeworfen.
+  Die App darf im Bucket
   `nestling` lesen, schreiben und löschen, aber weder Buckets anlegen noch
   `ate-snapshots` lesen.
 - **Observability ist Dev-Setup**: Grafana ohne Auth-Härtung (`admin`/`admin`),

@@ -81,41 +81,23 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    ```
 
    Nestling braucht einen eigenen, nur auf den Bucket `nestling` beschränkten
-   RustFS-Benutzer. In diesem Substrate-Install ist RustFS-IAM kein
-   Kubernetes-Objekt, deshalb wird es einmalig mit der
-   [RustFS-CLI `rc`](https://github.com/rustfs/cli/releases) eingerichtet
-   (getestet mit v0.1.38). Die Admin-Zugangsdaten sind die des RustFS-Servers
-   (kind-Default: `rustfsadmin`/`rustfsadmin`).
-
-   In einem zweiten Terminal den Port weiterleiten:
-
-   ```sh
-   kubectl -n ate-system port-forward svc/rustfs 19090:9000
-   ```
-
-   Dann im Repo-Root:
+   RustFS-Benutzer. RustFS-IAM ist kein Kubernetes-Objekt, aber die
+   Provisionierung läuft deklarativ als Job (Bucket, Policy, Benutzer und
+   Attachment in `deploy/substrate/42-rustfs-iam.yaml`). RustFS bleibt
+   Substrates Instanz in `ate-system`; es gibt keine zweite:
 
    ```sh
    kubectl apply -f deploy/substrate/41-rustfs-nestling.yaml
-   S3_ACCESS_KEY=$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.S3_ACCESS_KEY}' | base64 -d)
-   S3_SECRET_KEY=$(kubectl -n nestling get secret nestling-secrets -o jsonpath='{.data.S3_SECRET_KEY}' | base64 -d)
-   rc alias set nestling-bootstrap http://127.0.0.1:19090   # Admin-Zugangsdaten am Prompt
-   rc bucket create --ignore-existing nestling-bootstrap/nestling
-   rc admin policy ls nestling-bootstrap | grep -qw nestling-artifacts || \
-     rc admin policy create nestling-bootstrap nestling-artifacts deploy/substrate/nestling-artifacts-policy.json
-   if rc admin user info nestling-bootstrap "$S3_ACCESS_KEY" >/dev/null 2>&1; then
-     rc admin user passwd nestling-bootstrap "$S3_ACCESS_KEY" --password-from-env S3_SECRET_KEY
-   else
-     rc admin user add nestling-bootstrap "$S3_ACCESS_KEY" "$S3_SECRET_KEY"
-   fi
-   rc admin policy attach nestling-bootstrap nestling-artifacts --user "$S3_ACCESS_KEY"
-   rc alias remove nestling-bootstrap
-   unset S3_ACCESS_KEY S3_SECRET_KEY
+   kubectl -n nestling delete job nestling-rustfs-iam --ignore-not-found
+   kubectl apply -f deploy/substrate/42-rustfs-iam.yaml
+   kubectl -n nestling wait --for=condition=complete job/nestling-rustfs-iam \
+     --timeout=180s
    ```
 
-   Danach den Port-Forward beenden. Die App prüft beim Start nur, ob der
-   Bucket existiert; sie legt weder Buckets an noch darf sie `ate-snapshots`
-   lesen. Bei einem RustFS-Wipe dieselben Befehle erneut ausführen.
+   Der Job ist idempotent und wartet selbst auf RustFS; nach einem
+   RustFS-Wipe oder Substrate-Reinstall einfach erneut anwerfen. Die App
+   prüft beim Start nur, ob der Bucket existiert; sie legt weder Buckets an
+   noch darf sie `ate-snapshots` lesen.
 
 3. **Eigenes PostgreSQL**:
 

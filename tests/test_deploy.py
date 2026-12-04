@@ -196,9 +196,10 @@ def test_netpol_allows_rustfs_console_for_caddy():
 
 
 def test_rustfs_policy_is_bucket_scoped():
-    policy = json.loads(
-        (ROOT / "deploy/substrate/nestling-artifacts-policy.json").read_text(encoding="utf-8")
-    )
+    documents = _load_all(ROOT / "deploy/substrate/42-rustfs-iam.yaml")
+    config = next(doc for doc in documents if doc.get("kind") == "ConfigMap")
+    policy = json.loads(config["data"]["nestling-artifacts-policy.json"])
+
     resources = [
         resource
         for statement in policy["Statement"]
@@ -208,6 +209,44 @@ def test_rustfs_policy_is_bucket_scoped():
     ]
     assert resources
     assert all("arn:aws:s3:::nestling" in resource for resource in resources)
+
+
+def test_rustfs_iam_job_provisions_bucket_user_and_policy():
+    documents = _load_all(ROOT / "deploy/substrate/42-rustfs-iam.yaml")
+    job = next(doc for doc in documents if doc.get("kind") == "Job")
+    container = job["spec"]["template"]["spec"]["containers"][0]
+
+    assert "@sha256:" in container["image"]
+    # The app's S3 credentials come from the secret, never from the manifest.
+    keys = {
+        (item["valueFrom"]["secretKeyRef"]["name"], item["valueFrom"]["secretKeyRef"]["key"])
+        for item in container["env"]
+        if "valueFrom" in item
+    }
+    assert ("nestling-secrets", "S3_ACCESS_KEY") in keys
+    assert ("nestling-secrets", "S3_SECRET_KEY") in keys
+
+    script = container["args"][0]
+    assert "rc bucket create --ignore-existing" in script
+    assert "rc admin policy create" in script
+    assert "rc admin user add" in script
+    assert "rc admin policy attach" in script
+    # Idempotent: re-running against an existing user updates its password.
+    assert "rc admin user passwd" in script
+
+
+def test_netpol_admits_rustfs_iam_job():
+    documents = _load_all(ROOT / "deploy/substrate/41-rustfs-nestling.yaml")
+    netpol = documents[0]
+    rules = netpol["spec"]["ingress"]
+    job = [
+        rule
+        for rule in rules
+        if {"app": "nestling-rustfs-iam"}
+        in [source.get("podSelector", {}).get("matchLabels", {}) for source in rule["from"]]
+    ]
+    assert job
+    assert any(port["port"] == 9000 for rule in job for port in rule["ports"])
 
 
 def test_jaeger_stores_traces_on_a_volume():

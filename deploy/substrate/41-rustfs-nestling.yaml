@@ -1,7 +1,7 @@
 # Let the Nestling app use Substrate's RustFS instead of running a second
 # server in the nestling namespace. Substrate's own NetworkPolicy admits only
-# its API server, atelet and the bucket-init job; NetworkPolicy objects are
-# additive, so this opens only the app path.
+# its API server, atelet, the bucket-init job and the egress sidecars;
+# NetworkPolicy objects are additive, so this opens only the app path.
 #
 # Applied with the other Substrate-side checks:
 #
@@ -39,3 +39,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9001
+    # The IAM bootstrap Job (deploy/substrate/42-rustfs-iam.yaml).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: nestling
+          podSelector:
+            matchLabels:
+              app: nestling-rustfs-iam
+      ports:
+        - protocol: TCP
+          port: 9000
