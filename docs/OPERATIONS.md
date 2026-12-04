@@ -38,7 +38,7 @@ Nestling ist ein **internes Einzelbenutzersystem**. Die GUI läuft hinter
 Caddy mit HTTP Basic Auth (`admin`/`admin`). Zugriff ausschließlich über
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web \
+kubectl -n nestling port-forward svc/caddy \
   8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 ```
 
@@ -462,13 +462,13 @@ Prometheus nutzt `emptyDir`; seine Historie wird nicht migriert. Für die
 lokale Prometheus-Oberfläche:
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web 8083:8083
+kubectl -n nestling port-forward svc/caddy 8083:8083
 ```
 
 Grafana: <http://127.0.0.1:8081> (`admin` / `admin`)
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web 8081:8081
+kubectl -n nestling port-forward svc/caddy 8081:8081
 ```
 
 - **Dashboard → Agentgateway**: Requests, Latenz, Tokens,
@@ -487,7 +487,7 @@ kubectl -n nestling port-forward svc/nestling-web 8081:8081
   per Trace-ID in Loki. Die Jaeger-UI bleibt unter
   <http://127.0.0.1:8082> erreichbar:
   ```sh
-  kubectl -n nestling port-forward svc/nestling-web 8082:8082
+  kubectl -n nestling port-forward svc/caddy 8082:8082
   ```
 - Der LGTM-Pod nutzt das PVC `lgtm-data` (10 GiB, `local-path`). Logs und
   Metriken überleben Pod-Neustarts. Retention: Loki 7 Tage
@@ -684,7 +684,7 @@ von einer alten Queue-Zeile überschrieben wird.
 ## Beispieljob
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web \
+kubectl -n nestling port-forward svc/caddy \
   8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 ```
 

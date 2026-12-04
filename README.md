@@ -107,7 +107,7 @@ Ressourcen, agentgateway und Observability – steht in
 Port-Forwards:
 
 ```sh
-kubectl -n nestling port-forward svc/nestling-web \
+kubectl -n nestling port-forward svc/caddy \
   8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
 kubectl -n telemetry port-forward svc/loki 3100:3100
 ```

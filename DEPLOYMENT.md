@@ -206,14 +206,14 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
 
    ```sh
    kubectl apply -k deploy/core
-   kubectl -n nestling rollout status deployment/nestling-app deployment/nestling-web
+   kubectl -n nestling rollout status deployment/nestling-app deployment/caddy
    kubectl get --raw '/api/v1/namespaces/nestling/services/http:nestling-app:8080/proxy/readyz'
    ```
 
    Die GUI läuft über Caddy:
 
    ```sh
-   kubectl -n nestling port-forward svc/nestling-web \
+   kubectl -n nestling port-forward svc/caddy \
      8080:8080 8081:8081 8082:8082 8083:8083 8084:8084
    ```
 
@@ -226,7 +226,7 @@ abwarten und dann Template-Namen und Digest in `deploy/core/42-configmap.yaml` u
    ```sh
    docker run --rm caddy:2.10.2-alpine caddy hash-password --plaintext 'new-password'
    kubectl apply -k deploy/core
-   kubectl -n nestling rollout restart deployment/nestling-web
+   kubectl -n nestling rollout restart deployment/caddy
    ```
 
    Caddy hat die Admin-API deaktiviert und liest die Caddyfile beim Start;

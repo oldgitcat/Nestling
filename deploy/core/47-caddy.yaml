@@ -12,7 +12,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: nestling-web-config
+  name: caddy-config
   namespace: nestling
 data:
   Caddyfile: |
@@ -66,17 +66,17 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: nestling-web
+  name: caddy
   namespace: nestling
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: nestling-web
+      app: caddy
   template:
     metadata:
       labels:
-        app: nestling-web
+        app: caddy
     spec:
       securityContext:
         runAsNonRoot: true
@@ -141,7 +141,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: nestling-web-config
+            name: caddy-config
         - name: data
           emptyDir:
             sizeLimit: 32Mi
@@ -152,12 +152,12 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: nestling-web
+  name: caddy
   namespace: nestling
 spec:
   type: ClusterIP
   selector:
-    app: nestling-web
+    app: caddy
   ports:
     - name: http
       port: 8080

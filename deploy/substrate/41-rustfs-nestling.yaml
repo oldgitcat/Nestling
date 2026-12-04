@@ -35,7 +35,7 @@ spec:
               kubernetes.io/metadata.name: nestling
           podSelector:
             matchLabels:
-              app: nestling-web
+              app: caddy
       ports:
         - protocol: TCP
           port: 9001

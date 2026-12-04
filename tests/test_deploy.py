@@ -167,8 +167,8 @@ def test_gui_is_behind_caddy_basic_auth():
         for doc in documents
         if doc.get("kind") == "Service"
     }
-    assert "nestling-web" in services
-    ports = {port["name"]: port["port"] for port in services["nestling-web"]["spec"]["ports"]}
+    assert "caddy" in services
+    ports = {port["name"]: port["port"] for port in services["caddy"]["spec"]["ports"]}
     expected = {"grafana": 8081, "jaeger": 8082, "prometheus": 8083, "rustfs": 8084}
     assert all(ports.get(name) == port for name, port in expected.items())
 
@@ -188,7 +188,7 @@ def test_netpol_allows_rustfs_console_for_caddy():
     caddy = [
         rule
         for rule in rules
-        if {"app": "nestling-web"}
+        if {"app": "caddy"}
         in [source.get("podSelector", {}).get("matchLabels", {}) for source in rule["from"]]
     ]
     assert caddy
